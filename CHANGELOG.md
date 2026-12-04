@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.16 — 2026-12-03
+
+- Adds background agents from chat, nested sub-agents, and local app servers.
+
 ## 0.7.15 — 2026-11-18
 
 - Adds verified maximum context for Ollama and provider-reported maximum context for Eris Cloud and hosted models.
