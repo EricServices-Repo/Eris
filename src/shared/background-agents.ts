@@ -129,3 +129,17 @@ export interface EnqueueBackgroundJobRequest {
   handoff?: AgentHandoffPacket | null
   claim?: string | null
 }
+
+/** The user asked for sub-agents, parallel agents or a background agent. */
+export function asksForSubAgents(text: string): boolean {
+  return /\b(?:sub[-\s]?agents?|background\s+(?:agents?|jobs?|tasks?)|in\s+the\s+background|in\s+parallel|parallel\s+agents?|spawn\s+(?:an?\s+|some\s+)?agents?|delegate\b|hand\s+(?:it|this|that)\s+off\s+to)\b/i.test(
+    text
+  )
+}
+
+/** The user asked for this work to run in the background rather than inline. */
+export function asksForBackgroundRun(text: string): boolean {
+  return /\b(?:in\s+the\s+background|background\s+(?:agents?|jobs?|tasks?)|as\s+a\s+background|while\s+I\s+(?:work|keep\s+working|do\s+something\s+else))\b/i.test(
+    text
+  )
+}

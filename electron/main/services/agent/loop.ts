@@ -56,7 +56,8 @@ import {
   isVisibleCapability,
   resolveToolCapabilities,
   mcpToolsToOpenAI,
-  toolCallJsonSchema
+  toolCallJsonSchema,
+  SERVER_TOOLS
 } from '../tool-registry'
 import {
   createCheckpoint,
@@ -72,6 +73,9 @@ import {
   snapshotPreimage
 } from '../checkpoints'
 import { runWorkspaceCommand } from '../shell-run'
+import { devServerLogs, findDevServer, startDevServer, stopDevServer } from '../dev-servers'
+import { asksToRunApp, looksLikeServerCommand } from '../../../../src/shared/dev-servers'
+import { asksForBackgroundRun, asksForSubAgents } from '../../../../src/shared/background-agents'
 import {
   applyUnifiedPatch,
   isPathInside,
@@ -129,6 +133,7 @@ import { sharedPromptBlocks } from '../chat-prompt'
 import { toolProtocolFor } from '../tool-protocol'
 import {
   AGENT_HANDOFF_CHARS,
+  TASK_TREE_LIMITS,
   handoffConstraintProblem,
   handoffMessages,
   parseHandoff
@@ -478,9 +483,13 @@ async function* runAgentInternal(options: {
   onAwaitChildren?: (timeoutMs: number) => Promise<{ ok: boolean; detail: string }>
   /**
    * Chat turns run a specialist in this same workspace and model.
-   * Nested specialists set this false so they cannot delegate again.
+   * False refuses delegate_to_agent; nested sub-agents keep it while the tree has depth left.
    */
   allowDelegate?: boolean
+  /** How many inline delegations sit above this run (0 for the user's own turn). */
+  delegationDepth?: number
+  /** Agent and goal fingerprints of every inline ancestor, so a sub-agent cannot re-spawn itself. */
+  delegationAncestry?: string[]
 }): AsyncGenerator<AgentRunnerEvent, void, unknown> {
   const messages: AgentChatMessage[] = options.messages.map((m) => ({ ...m }))
   const mode: AgentMode = options.mode === 'ask' ? 'ask' : 'agent'
@@ -953,6 +962,13 @@ async function* runAgentInternal(options: {
     mcpTools.filter((tool) => tool.annotations?.readOnlyHint === true).map((tool) => tool.fqName)
   )
   const discoveredBuiltinToolNames = new Set<string>()
+  // Asking for sub-agents or a background agent is asking for the delegation tools.
+  if (asksForSubAgents(originalUserGoal)) {
+    discoveredBuiltinToolNames.add('delegate_to_agent')
+    discoveredBuiltinToolNames.add('await_children')
+  }
+  // Asking to run, serve or preview the app is asking for the app-server tools.
+  if (asksToRunApp(originalUserGoal)) for (const name of SERVER_TOOLS) discoveredBuiltinToolNames.add(name)
   const discoveredMcpToolNames = new Set<string>()
   // Reviewer and Verification, and edit tasks whose contract grants verification,
   // see a run tool limited to test/typecheck/lint commands by the gateway.
@@ -3636,6 +3652,67 @@ async function* runAgentInternal(options: {
                 mutated: false
               }
             }
+          } else if (
+            call.name === 'start_server' ||
+            (call.name === 'run' &&
+              !verificationRunAllowed() &&
+              looksLikeServerCommand(argString(call.args, 'command')))
+          ) {
+            // A server never exits, so `run` would block until its timeout. Start it as a
+            // tracked app server on 127.0.0.1 instead and return once its port answers.
+            const command = argString(call.args, 'command')
+            const cwdArg = argString(call.args, 'cwd')
+            const serverCwd = cwdArg || toWorkspaceRelative(workspacePath, executionRoot!)
+            yield { type: 'terminal', text: `$ ${command}  (app server on 127.0.0.1)\n` }
+            yield { type: 'status', text: 'Starting app server on 127.0.0.1…' }
+            const started = await startDevServer({
+              workspacePath,
+              command,
+              cwd: serverCwd,
+              port: typeof call.args.port === 'number' ? call.args.port : undefined,
+              readyPath: argString(call.args, 'ready_path') || undefined,
+              signal: options.signal,
+              startedBy: options.jobId ?? undefined,
+              sourceThreadId: task.threadId ?? null
+            })
+            if (started.logs) yield { type: 'terminal', text: `${started.logs}\n` }
+            result = {
+              ok: started.ok,
+              detail:
+                (call.name === 'run' ? 'This command keeps running, so Eris started it as an app server.\n' : '') +
+                started.detail,
+              mutated: false
+            }
+          } else if (call.name === 'stop_server') {
+            const server = findDevServer(workspacePath, argString(call.args, 'id') || undefined)
+            if (!server) {
+              result = { ok: false, detail: 'No app server found for this workspace.', mutated: false }
+            } else {
+              await stopDevServer(server.id)
+              result = {
+                ok: true,
+                detail: `Stopped ${server.command} (${server.url ?? `port ${server.requestedPort}`}).`,
+                mutated: false
+              }
+            }
+          } else if (call.name === 'server_logs') {
+            const server = findDevServer(workspacePath, argString(call.args, 'id') || undefined)
+            if (!server) {
+              result = { ok: false, detail: 'No app server found for this workspace.', mutated: false }
+            } else {
+              const maxChars =
+                typeof call.args.max_chars === 'number'
+                  ? Math.max(500, Math.min(20_000, call.args.max_chars))
+                  : 4_000
+              result = {
+                ok: true,
+                detail:
+                  `${server.status} · ${server.url ?? `port ${server.requestedPort} (not answering yet)`} · ${server.command}` +
+                  (server.error ? `\n${server.error}` : '') +
+                  `\n--- output ---\n${devServerLogs(server.id, maxChars) || '(no output yet)'}`,
+                mutated: false
+              }
+            }
           } else if (call.name === 'run') {
             const command = argString(call.args, 'command')
             if (!command) {
@@ -4149,6 +4226,14 @@ async function* runAgentInternal(options: {
             const constraints = Array.isArray(call.args.constraints)
               ? call.args.constraints.map((item) => String(item).trim()).filter(Boolean)
               : []
+            const runInBackground =
+              call.args.background === true ||
+              (call.args.background === undefined && asksForBackgroundRun(originalUserGoal))
+            const delegationDepth = options.delegationDepth ?? 0
+            const delegationFingerprint = createHash('sha256')
+              .update(`${agentId}\0${goal.trim().toLowerCase().replace(/\s+/g, ' ')}`)
+              .digest('hex')
+              .slice(0, 16)
             const constraintProblem = handoffConstraintProblem([
               ...new Set([...(task.inherited?.constraints ?? []), ...constraints])
             ])
@@ -4189,7 +4274,20 @@ async function* runAgentInternal(options: {
                 detail: `Agent ${agentId} is unavailable or disabled. Choose an enabled specialist.`,
                 mutated: false
               }
-            } else if (options.jobId?.startsWith('chat:')) {
+            } else if (delegationDepth >= TASK_TREE_LIMITS.depth) {
+              result = {
+                ok: false,
+                detail: `Task budget exhausted (depth): agents may only delegate ${TASK_TREE_LIMITS.depth} levels deep. Finish the assigned goal yourself.`,
+                mutated: false
+              }
+            } else if (options.delegationAncestry?.includes(delegationFingerprint)) {
+              result = {
+                ok: false,
+                detail:
+                  'Task budget exhausted (cycle): this agent already has this goal higher up the same task. Do the work yourself.',
+                mutated: false
+              }
+            } else if (options.jobId?.startsWith('chat:') && !runInBackground) {
               const specialist = findAgent(workspacePath, agentId)
               // The child is the specialist that was asked for, within its own tool
               // ceiling. Routing the goal must not swap in an editor or force edits.
@@ -4220,6 +4318,15 @@ async function* runAgentInternal(options: {
               specialistPlan.toolPolicy = specialist
                 ? effectiveToolPolicy(specialist, specialistPlan.intent, 'agent')
                 : minCeiling(specialistPlan.toolPolicy, specialistCeiling)
+              // A general sub-agent (full tools) under a full-tools parent keeps the
+              // full level, so it can run commands and spawn its own sub-agents.
+              if (
+                specialist?.tools === 'full' &&
+                plan.toolPolicy === 'full' &&
+                specialistPlan.toolPolicy === 'edit' &&
+                delegationDepth + 1 < TASK_TREE_LIMITS.depth
+              )
+                specialistPlan.toolPolicy = 'full'
               specialistPlan.requiresTools = specialistPlan.toolPolicy !== 'none'
               specialistPlan.task = childTaskContract(
                 task,
@@ -4279,7 +4386,17 @@ async function* runAgentInternal(options: {
                     userWait: options.userWait,
                     mcp: 'reuse',
                     jobId: `${options.jobId}:inline:${agentId}`,
-                    allowDelegate: false
+                    // A sub-agent with the full tool policy may spawn its own sub-agents,
+                    // inline or in the background, while the tree has depth left. Its
+                    // task contract is derived from this one, so authority never widens.
+                    allowDelegate: delegationDepth + 1 < TASK_TREE_LIMITS.depth,
+                    delegationDepth: delegationDepth + 1,
+                    delegationAncestry: [
+                      ...(options.delegationAncestry ?? []),
+                      delegationFingerprint
+                    ],
+                    onDelegate: options.onDelegate,
+                    onAwaitChildren: options.onAwaitChildren
                   })) {
                     if (
                       specEvt.type === 'thinking' ||
@@ -4290,7 +4407,9 @@ async function* runAgentInternal(options: {
                       specEvt.type === 'status' ||
                       specEvt.type === 'workspace-changed' ||
                       specEvt.type === 'checkpoint' ||
-                      specEvt.type === 'terminal'
+                      specEvt.type === 'terminal' ||
+                      // A sub-agent's own sub-agents appear in the chat as their own cards.
+                      specEvt.type === 'delegation'
                     ) {
                       yield specEvt
                     }
@@ -4784,7 +4903,7 @@ async function* runAgentInternal(options: {
               endLine:typeof call.args.end_line==='number' ? call.args.end_line : undefined
             } : undefined })
           yield { type: 'evidence', evidence: gateway.record(`${task.taskId}:${id}`, call, result) }
-          if (call.name === 'run' || call.name === 'git_sync' || mcpTool) {
+          if (call.name === 'run' || call.name === 'start_server' || call.name === 'git_sync' || mcpTool) {
             // Commands and external tools may alter files without reporting their paths.
             observedWorkspaceReads.clear()
           }

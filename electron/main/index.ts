@@ -41,6 +41,7 @@ import { setDiagnosticsPaused } from './services/diagnostics'
 import { disposePtySession } from './services/pty-session'
 import { disposeLanguageServers } from './services/language-servers'
 import { stopAllBackgroundJobs } from './services/background-agents'
+import { stopAllDevServers } from './services/dev-servers'
 import { cancelEvalRun } from './services/eval-runner'
 import { disposeRuntime } from './services/builtin-model'
 import { disposeWorkspaceWorkers } from './services/workspace-worker-client'
@@ -243,6 +244,7 @@ app.on('before-quit', (event) => {
   cancelEvalRun()
   stopLocalImageProcesses()
   void stopAllBackgroundJobs()
+  void stopAllDevServers()
   setDiagnosticsPaused(false)
   stopWorkspaceWatcher()
   disposePtySession()

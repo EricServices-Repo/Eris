@@ -229,6 +229,38 @@ export const COMPOSER_OPENAI_TOOLS: OpenAIToolDef[] = [
     { access: 'full', effect: 'command', approval: 'command' }
   ),
   tool(
+    'start_server',
+    'Start an app or dev server that keeps running (npm run dev, vite, next dev, python -m http.server, flask run, uvicorn…) so the user can try it in a browser on 127.0.0.1. Eris picks a free port, sets PORT and HOST=127.0.0.1, waits until the port answers, and returns the URL. Write {port} in the command where the tool takes the port as an argument, for example "python3 -m http.server {port} --bind 127.0.0.1" or "npx vite --host 127.0.0.1 --port {port}". Use it only when the user asks to run, serve or preview the app; use run for builds and tests.',
+    {
+      command: { type: 'string', description: 'Command that starts the server; may contain {port}' },
+      cwd: {
+        type: 'string',
+        description: 'Directory relative to the workspace; defaults to the task project'
+      },
+      port: { type: 'number', description: 'Preferred port; another free one is used if it is taken' },
+      ready_path: { type: 'string', description: 'Path to request once the port opens (default /)' }
+    },
+    ['command'],
+    { access: 'full', effect: 'command', approval: 'command', discovery: 'deferred' }
+  ),
+  tool(
+    'stop_server',
+    'Stop an app server started with start_server. Without id, stops the newest running one.',
+    { id: { type: 'string', description: 'Server id or its first 8 characters' } },
+    [],
+    { access: 'full', effect: 'command', discovery: 'deferred' }
+  ),
+  tool(
+    'server_logs',
+    'Show the status, URL and recent output of an app server started with start_server. Without id, uses the newest one.',
+    {
+      id: { type: 'string', description: 'Server id or its first 8 characters' },
+      max_chars: { type: 'number', description: 'How much recent output to return (default 4000)' }
+    },
+    [],
+    { access: 'read', effect: 'read', discovery: 'deferred' }
+  ),
+  tool(
     'grep',
     'Search file contents for a regular expression (case-insensitive) and return matching lines with paths and line numbers. Use it to find where a name or string is used; limit with glob, for example "src/**/*.ts".',
     {
@@ -462,7 +494,8 @@ export const COMPOSER_OPENAI_TOOLS: OpenAIToolDef[] = [
     {
       agent_id: {
         type: 'string',
-        description: 'Specialist id: coder | explainer | reviewer | planner | verifier | fast (or project agent id)'
+        description:
+          'Specialist id: coder | explainer | reviewer | planner | verifier | fast | composer (a general sub-agent that may delegate further), or a project agent id'
       },
       agentId: { type: 'string' },
       goal: {
@@ -488,6 +521,11 @@ export const COMPOSER_OPENAI_TOOLS: OpenAIToolDef[] = [
       wait: {
         type: 'boolean',
         description: 'If true, wait for this child (and siblings) before continuing'
+      },
+      background: {
+        type: 'boolean',
+        description:
+          'Run the sub-agent in the background in its own git worktree and continue without waiting. The chat shows it running; its changes are reviewed and merged from the Agents panel. Use for long or independent work, or when the user asks for a background agent.'
       }
     },
     ['goal'],
@@ -630,6 +668,8 @@ export function mcpToolsToOpenAI(
 }
 
 const WEB_TOOLS = new Set(['web_search', 'web_open'])
+/** App-server tools: deferred, and shown inline when the user asks to run or preview the app. */
+export const SERVER_TOOLS: readonly string[] = ['start_server', 'stop_server', 'server_logs']
 /** Whole-project orientation and repository-state tools; a generic request does not need them. */
 const PROJECT_ORIENTATION_TOOLS = new Set(['tree', 'list_dir', 'git_status', 'git_diff'])
 

@@ -135,6 +135,7 @@
         "tests/context-preview.test.ts",
         "tests/recall-quality.test.ts",
         "tests/owned-command.test.ts",
+        "tests/dev-servers.test.ts",
         "tests/context-memory-reservations.test.ts",
         "tests/evidence-storage.test.ts",
         "tests/checkpoint-exact-preimage.test.ts",

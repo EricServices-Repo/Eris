@@ -24,6 +24,7 @@ import { registerContextIpc } from './context'
 import { registerEvalsIpc } from './evals'
 import { registerDebugRunsIpc } from './debug-runs'
 import { registerBackgroundAgentsIpc } from './background-agents'
+import { registerDevServersIpc } from './dev-servers'
 import { registerCloudAgentsIpc } from './cloud-agents'
 import { registerUpdatesIpc } from './updates'
 import { registerBugReportIpc } from './bug-report'
@@ -58,6 +59,7 @@ function registerHandlers(): void {
   registerEvalsIpc()
   registerDebugRunsIpc()
   registerBackgroundAgentsIpc()
+  registerDevServersIpc()
   registerCloudAgentsIpc()
   registerUpdatesIpc()
   registerBugReportIpc()

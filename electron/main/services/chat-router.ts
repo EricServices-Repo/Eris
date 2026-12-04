@@ -55,6 +55,8 @@ import {
   chatAgentForTurn
 } from '../../../src/shared/agent-contract'
 import { executionPlanFor } from './execution-plan'
+import { asksToRunApp } from '../../../src/shared/dev-servers'
+import { asksForSubAgents } from '../../../src/shared/background-agents'
 import {
   COMMAND_OPERAND,
   explicitRunCommand,
@@ -899,7 +901,19 @@ export async function planChatTurn(options: {
     }
   }
 
-  const toolPolicy = effectiveToolPolicy(agent, intent, mode)
+  let toolPolicy = effectiveToolPolicy(agent, intent, mode)
+  // Running the app for the user, or handing work to sub-agents, needs the full tool
+  // level even inside an edit turn ("build a todo app and run it on localhost").
+  if (
+    mode === 'agent' &&
+    toolPolicy === 'edit' &&
+    CEILING_RANK[agent.tools ?? 'edit'] >= CEILING_RANK.full &&
+    !effectConstraints(text).execution &&
+    (asksToRunApp(text) || asksForSubAgents(text))
+  ) {
+    toolPolicy = 'full'
+    overrides.push(asksToRunApp(text) ? 'run-app-requires-full' : 'sub-agents-require-full')
+  }
   const deferred = options.deferAutoWorker === true && isAutoModelChoice(selectedModel)
   const agentModelOverride =
     !deferred &&
