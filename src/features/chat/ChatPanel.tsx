@@ -1,3 +1,4 @@
+import { ChatLiveActivity } from './ChatLiveActivity'
 import { MAX_QUEUED_MESSAGES } from '@/shared/chat-queue'
 import { imagePromptFromCommand } from '@/shared/image-generation'
 import { ModelSetupCard } from '@/features/onboarding/ModelSetupCard'
@@ -318,6 +319,8 @@ interface SlashItem {
 interface Props {
   workspacePath?: string | null
   activeThread: ChatThread | null
+  /** Show the Agents panel to review or merge background work. */
+  onOpenAgents?: () => void
   onLoadEarlier?: () => Promise<void>
   onLoadNewer?: () => Promise<void>
   onJumpToLatest?: () => void
@@ -587,7 +590,8 @@ export function ChatPanel({
   onRerouteLast,
   retryAgents,
   blockedReason,
-  liveSessionSteps = []
+  liveSessionSteps = [],
+  onOpenAgents
 }: Props) {
   const { thinkingBuffer, reasoningBuffer, answerBuffer, agentStatus, toolActivity } =
     useStore(chatStream)
@@ -1225,6 +1229,11 @@ export function ChatPanel({
           )}
         </div>
 
+        <ChatLiveActivity
+          workspacePath={workspacePath}
+          threadId={activeThread?.id ?? null}
+          onOpenAgents={onOpenAgents}
+        />
         <div
           className={`chat-composer agent-composer ${dragging ? 'dragging' : ''}`}
           onDragOver={(e) => {

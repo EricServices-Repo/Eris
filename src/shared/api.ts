@@ -922,6 +922,12 @@ export interface IdeApi {
     threadId?: string | null
   ) => Promise<{ ok: boolean; threadId: string; content: string; error?: string }>
   onBackgroundJob: (cb: (event: BackgroundJobEvent) => void) => () => void
+  listDevServers: () => Promise<import('./dev-servers').DevServer[]>
+  stopDevServer: (id: string) => Promise<boolean>
+  removeDevServer: (id: string) => Promise<boolean>
+  devServerLogs: (id: string) => Promise<string>
+  openDevServer: (id: string) => Promise<{ ok: boolean; error?: string }>
+  onDevServerEvent: (cb: (event: import('./dev-servers').DevServerEvent) => void) => () => void
   /** Always https://agents.ericservic.es:443 — not user-configurable */
   cloudAgentsBaseUrl: () => Promise<string>
   cloudAgentsHealth: () => Promise<import('./cloud-agents').CloudHealth>

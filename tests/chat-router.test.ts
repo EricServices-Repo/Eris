@@ -196,6 +196,34 @@ describe('planChatTurn', () => {
     expect(plan.requiresTools).toBe(true)
   })
 
+  it('gives an edit turn that also asks to run the app the full tool level', async () => {
+    const plan = await planChatTurn({
+      ...base,
+      settings: getDefaults(),
+      context: {
+        text: 'implement a todo app and run it on 127.0.0.1 so I can test it',
+        selectedModel: 'builtin:composer-lite',
+        mode: 'agent'
+      }
+    })
+    expect(plan.intent).toBe('edit')
+    expect(plan.toolPolicy).toBe('full')
+    expect(toolAllowedByPolicy('start_server', plan.toolPolicy)).toBe(true)
+  })
+
+  it('keeps an edit turn at edit level when it does not ask to run or delegate', async () => {
+    const plan = await planChatTurn({
+      ...base,
+      settings: getDefaults(),
+      context: {
+        text: 'implement a login form',
+        selectedModel: 'builtin:composer-lite',
+        mode: 'agent'
+      }
+    })
+    expect(plan.toolPolicy).toBe('edit')
+  })
+
   it('runs agent turns on Composer even when another model is selected', async () => {
     const plan = await planChatTurn({
       ...base,

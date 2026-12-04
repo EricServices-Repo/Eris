@@ -996,6 +996,7 @@ export default function App() {
                 <ChatPanel
                   workspacePath={workspacePath}
                   activeThread={activeThread}
+                  onOpenAgents={() => showRightPanel('agents')}
                   onLoadEarlier={loadEarlier}
                   onLoadNewer={loadNewer}
                   onJumpToLatest={jumpToLatest}

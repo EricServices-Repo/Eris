@@ -7779,3 +7779,121 @@ button:disabled {
   flex-wrap: wrap;
   gap: 6px;
 }
+
+/* Live background agents and app servers above the chat composer */
+.chat-live-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 12px 8px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.chat-live-group {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated, var(--bg));
+  padding: 6px 8px;
+}
+.chat-live-group > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.chat-live-group > header .btn-link {
+  margin-left: auto;
+}
+.chat-live-group ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+.chat-live-job,
+.chat-live-server {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 0;
+  border-top: 1px solid var(--border);
+}
+.chat-live-body {
+  flex: 1;
+  min-width: 0;
+}
+.chat-live-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+}
+.chat-live-title a {
+  color: var(--accent);
+}
+.chat-live-branch {
+  color: var(--text-muted);
+}
+.chat-live-meta {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.chat-live-goal {
+  display: block;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-live-status {
+  color: var(--text-muted);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-live-status.is-error {
+  color: var(--danger);
+  white-space: normal;
+}
+.chat-live-status.is-warning {
+  color: var(--warning);
+  white-space: normal;
+}
+.chat-live-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.chat-live-logs {
+  max-height: 180px;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 6px;
+  font-size: 11px;
+  background: var(--bg);
+  border-radius: 6px;
+  white-space: pre-wrap;
+}
+.chat-live-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 4px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-muted);
+}
+.chat-live-dot.is-live {
+  background: var(--success);
+  animation: thinking-pulse 1.4s ease-in-out infinite;
+}
+.chat-live-dot.is-done {
+  background: var(--accent);
+}
+.chat-live-dot.is-failed {
+  background: var(--danger);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-live-dot.is-live {
+    animation: none;
+  }
+}
