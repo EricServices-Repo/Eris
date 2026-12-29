@@ -61,6 +61,19 @@ describe('parallel foreground admission', () => {
     await Promise.all([a, c])
   })
 
+  it.each([['repo', 'repo/sub'], ['repo/sub', 'repo']])('orders overlapping writes to %s and %s', async (a, b) => {
+    const { start, finish, order } = fixture()
+    const jobs = [start('a', 'one', a, false), start('b', 'two', b, false), start('c', 'three', 'repo-other', false)]
+    await tick()
+    expect(order).toEqual(['a', 'c'])
+    finish('a')
+    await tick()
+    expect(order).toEqual(['a', 'c', 'b'])
+    finish('b')
+    finish('c')
+    await Promise.all(jobs)
+  })
+
   it('retains serial behavior at limit one', async () => {
     const { start, finish, order } = fixture()
     const a = start('a', 'a', 'one', false, 1)

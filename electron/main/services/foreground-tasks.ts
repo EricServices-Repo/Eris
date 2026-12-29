@@ -1,3 +1,4 @@
+import { isAbsolute, relative, sep } from 'node:path'
 import { runWithChatActivity } from './chat-activity'
 import { chatPublisher, type ChatEventTarget } from './chat-events'
 import type { TaskPhaseEvent } from '../../../src/shared/task-timeline'
@@ -22,7 +23,12 @@ type Entry = {
   admit: () => void
 }
 function conflicts(a: Lane, b: Lane) {
-  return a.root === b.root && (a.thread === b.thread || !a.readOnly || !b.readOnly)
+  if (a.root === b.root) return a.thread === b.thread || !a.readOnly || !b.readOnly
+  if (!a.root || !b.root || (a.readOnly && b.readOnly)) return false
+  // Canonical checkout paths can overlap when one window opens a repository subfolder.
+  const [parent, child] = a.root.length < b.root.length ? [a.root, b.root] : [b.root, a.root]
+  const path = relative(parent, child)
+  return !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep)
 }
 /** FIFO admission with immediate queued cancellation and task-owned execution cleanup. */
 export class ForegroundTasks {
@@ -68,7 +74,7 @@ export class ForegroundTasks {
     lane?: Lane & { limit: number }
   ): Promise<T> {
     if (this.closing) throw new Error('Eris is closing; task was not started')
-    if (this.tasks.has(id)) throw new Error('Task is already admitted')
+    if (this.tasks.has(id) || this.detached.has(id)) throw new Error('Task is already admitted')
     if (this.tasks.size >= 50) throw new Error('The foreground queue is full')
     const controller = new AbortController()
     if (lane && Number.isInteger(lane.limit)) this.cap = Math.max(1, Math.min(8, lane.limit))
