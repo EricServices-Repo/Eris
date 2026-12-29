@@ -1,3 +1,4 @@
+import { realpathSync as canonicalProjectPath } from 'node:fs'
 import { helperModel } from '../services/helper-model'
 import { createContextOrigin } from '../services/context-origin'
 import { currentLoadedModel } from '../services/model-runtime'
@@ -86,6 +87,7 @@ import { inferenceGovernorStatus } from '../services/inference-governor'
 import {
   finishChatJob,
   getLatestChatJob,
+  listChatActivity,
   admitChatJob,
   markChatJobRunning,
   getChatJob,
@@ -99,6 +101,7 @@ const ROUTING_HISTORY_MESSAGES = 20
 
 export function registerChatStreamIpc(): void {
   const admittingQueue = new Set<string>()
+  const active = new Set<AbortController>()
   const assertQueueSender = (event: Electron.IpcMainInvokeEvent, workspacePath: string | null) => {
     if ((appState.mainWindow && event.sender !== appState.mainWindow.webContents) ||
         (event.senderFrame?.top && event.senderFrame !== event.senderFrame.top))
@@ -245,6 +248,8 @@ export function registerChatStreamIpc(): void {
             phase: job?.timeline?.current.phase, reason: job?.timeline?.current.reason,
             inference: inferenceGovernorStatus() })
         })
+        active.add(controller)
+        appState.chatStreamActive = true
         let releaseMemoryEvidence = (): void => undefined
         try {
           const requestReceivedAt = Date.now()
@@ -345,9 +350,6 @@ export function registerChatStreamIpc(): void {
             source: 'intake',
             reason: 'Resolving task and project'
           })
-          appState.chatAbort = controller
-          appState.chatStreamActive = true
-          appState.activeChatRequestId = payload.requestId
           // Ghost completes share the llama runtime — never race the agent turn.
           abortAllCompletes()
           const { model, agentId, mode } = payload
@@ -384,8 +386,6 @@ export function registerChatStreamIpc(): void {
                 requestId,
                 error: `Could not save conversation: ${error instanceof Error ? error.message : String(error)}`
               })
-              appState.chatStreamActive = false
-              appState.activeChatRequestId = null
               return false
             }
           }
@@ -438,18 +438,10 @@ export function registerChatStreamIpc(): void {
           } catch (err) {
             const message = err instanceof Error ? err.message : 'Could not plan the chat turn'
             publish('chat:error', { requestId, error: message })
-            if (appState.activeChatRequestId === requestId) {
-              appState.chatStreamActive = false
-              appState.activeChatRequestId = null
-            }
             return false
           }
           if (turnPlan.error) {
             publish('chat:error', { requestId, error: turnPlan.error })
-            if (appState.activeChatRequestId === requestId) {
-              appState.chatStreamActive = false
-              appState.activeChatRequestId = null
-            }
             return false
           }
           try {
@@ -479,10 +471,6 @@ export function registerChatStreamIpc(): void {
               requestId,
               error: error instanceof Error ? error.message : 'Task intake failed'
             })
-            if (appState.activeChatRequestId === requestId) {
-              appState.chatStreamActive = false
-              appState.activeChatRequestId = null
-            }
             return false
           }
           const route = turnPlanToRouteResult(turnPlan)
@@ -613,10 +601,6 @@ export function registerChatStreamIpc(): void {
           } catch (err) {
             const error = err instanceof Error ? err.message : 'Could not build the chat prompt'
             publish('chat:error', { requestId, error })
-            if (appState.activeChatRequestId === requestId) {
-              appState.chatStreamActive = false
-              appState.activeChatRequestId = null
-            }
             return false
           }
           const agent =
@@ -667,6 +651,7 @@ export function registerChatStreamIpc(): void {
           let telemetrySteps = 0
           let telemetryMutated = false
           let verifiedAfterLastEdit = false
+          let previewCheck: import('../../../src/shared/task-contract').PreviewCheckEvidence | undefined
           let projectCheck: import('../../../src/shared/task-contract').ProjectCheckEvidence | undefined
           let verificationState: 'passed' | 'failed' | 'not-run' = 'not-run'
           let editOwner: string | undefined
@@ -987,10 +972,12 @@ export function registerChatStreamIpc(): void {
               if (evt.type === 'diff' || (evt.type === 'evidence' && evt.evidence.mutated)) {
                 verifiedAfterLastEdit = false
                 verificationState = 'not-run'
+                previewCheck = undefined
                 projectCheck = undefined
                 editOwner ??= resolvedModel
                 if (editOwner !== resolvedModel) mixedEditOwners = true
               }
+              if (evt.type === 'preview-check') previewCheck = evt.check
               if (evt.type === 'project-check') {
                 projectCheck = evt.check
                 observedCheck = evt.check.status !== 'skipped'
@@ -1158,6 +1145,7 @@ export function registerChatStreamIpc(): void {
               execution: runIncomplete ? 'incomplete' : 'completed',
               verification: verificationState,
               projectCheck,
+              previewCheck,
               assessment: { status: 'not-run' },
               persistence: contextThreadId ? 'saved' : 'not-required'
             }
@@ -1285,6 +1273,22 @@ export function registerChatStreamIpc(): void {
                 requestId, replace: true,
                 chunk: `${visibleAnswer}${visibleAnswer ? '\n\n' : ''}Stopped. Applied changes: ${memoryFiles.join(', ')}. Remaining work and verification may be incomplete; inspect the files before retrying.`
               })
+              if (turnPlan.task) {
+                completionEvidence = { execution: 'incomplete', verification: verificationState,
+                  assessment: { status: 'not-run' }, persistence: contextThreadId ? 'saved' : 'not-required' }
+                try {
+                  const stopped = completeChatTurnTask(turnPlan.task, {
+                    answer: visibleAnswer,
+                    changedFiles: memoryFiles.length ? memoryFiles : (run?.filesTouched ?? []),
+                    terminal: 'stopped'
+                  })
+                  completionEvidence.requirements = stopped.result?.requirements
+                  saveTask(stopped)
+                } catch {
+                  completionEvidence.persistence = 'failed'
+                  logWarn('Stopped task could not be saved', { requestId })
+                }
+              }
               persistRun({ status: 'stopped' })
               recordTelemetry('aborted')
               logWarn('Chat stream aborted', {
@@ -1321,24 +1325,22 @@ export function registerChatStreamIpc(): void {
             return false
           } finally {
             if (coalesceTimer) clearTimeout(coalesceTimer)
-            if (appState.activeChatRequestId === requestId) setDiagnosticsPaused(false)
-            if (appState.activeChatRequestId === requestId) {
-              appState.chatStreamActive = false
-              appState.activeChatRequestId = null
-            }
           }
         } finally {
           stall.stop()
           releaseMemoryEvidence()
-          if (appState.chatAbort === controller) {
-            appState.chatStreamActive = false
-            appState.activeChatRequestId = null
-            appState.chatAbort = null
-            setDiagnosticsPaused(false)
-          }
+          active.delete(controller)
+          appState.chatStreamActive = active.size > 0
+          if (!active.size) setDiagnosticsPaused(false)
         }
       })
-      return await foregroundTasks.run(payload.requestId, event.sender, run)
+      const project = workspacePath && canonicalProjectPath(workspacePath)
+      return await foregroundTasks.run(payload.requestId, event.sender, run, {
+        root: process.platform === 'win32' ? project?.toLowerCase() ?? null : project,
+        thread: payload.threadId ?? payload.prompt?.threadId ?? null,
+        readOnly: payload.mode === 'ask',
+        limit: getResolvedSettings(null).agent.maxConcurrentTasks
+      })
     } catch (error) {
       const stopped = error instanceof Error && error.name === 'AbortError'
       // A task that already ended keeps its outcome; this one is recorded as late only.
@@ -1383,6 +1385,14 @@ export function registerChatStreamIpc(): void {
   ipcMain.handle('sessions:get', (_e, sessionId: string) =>
     loadAgentSession(appState.currentWorkspace, String(sessionId))
   )
+  ipcMain.handle('chat:activity', (event) => {
+    if (event.sender !== appState.mainWindow?.webContents) return []
+    return listChatActivity(appState.currentWorkspace).map((job) => ({
+      ...job,
+      pending: pendingCommandApprovals(job.id, event.sender).length +
+        pendingUserQuestions(job.id, event.sender).length
+    }))
+  })
   ipcMain.handle('chat:jobLatest', (event, threadId?: string | null) => {
     if (appState.mainWindow && event.sender !== appState.mainWindow.webContents) return null
     if (threadId != null && !/^[a-zA-Z0-9_-]{1,128}$/.test(threadId)) return null

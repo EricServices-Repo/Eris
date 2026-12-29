@@ -57,7 +57,7 @@ export function setAt(path: string[], value: unknown): SettingsPatch {
   return root as SettingsPatch
 }
 
-export function settingFields(agentIds: string[]): SettingField[] {
+export function settingFields(agentIds: string[], completions: Record<string, string> = {}): SettingField[] {
   return [
     {
       cat: 'general',
@@ -149,7 +149,7 @@ export function settingFields(agentIds: string[]): SettingField[] {
     },
     {
       cat: 'memory',
-      hint: 'Manual sizing only. Conservative logical accounting, not a hard process RSS limit. Range: 16–1024.',
+      hint: 'Manual sizing from 16 to 2048 MiB. Above 1024 MiB the conversation index runs in a separate process.',
       label: 'Conversation RAM budget (MiB, logical estimate)',
       path: ['agent', 'contextMemory', 'maxMemoryMiB'],
       type: 'number'
@@ -216,6 +216,20 @@ export function settingFields(agentIds: string[]): SettingField[] {
       label: 'Allow older recalled context in remote model requests',
       path: ['agent', 'contextMemory', 'shareWithRemoteModels'],
       type: 'boolean'
+    },
+    {
+      cat: 'agent',
+      label: 'Keep the last local answer warm',
+      hint: 'Retain one local model sequence in memory for up to 60 seconds between compatible answers.',
+      path: ['agent', 'retainLocalSequence'],
+      type: 'boolean'
+    },
+    {
+      cat: 'agent',
+      label: 'Concurrent chat tasks',
+      hint: 'Run 1–8 independent tasks. Use 1 to queue all chats.',
+      path: ['agent', 'maxConcurrentTasks'],
+      type: 'number'
     },
     {
       cat: 'agent',
@@ -321,8 +335,15 @@ export function settingFields(agentIds: string[]): SettingField[] {
     },
     {
       cat: 'editor',
+      label: 'CPU semantic search',
+      hint: 'Use the optional local BGE model for explicit code and conversation searches.',
+      path: ['intelligence', 'cpuSemanticSearch'],
+      type: 'boolean'
+    },
+    {
+      cat: 'editor',
       label: 'Embedding provider',
-      hint: 'External embedding utility only. Workspace retrieval stays local: path/symbol/lexical + hash128; not a learned semantic model.',
+      hint: 'External embedding utility only. CPU search runs locally.',
       path: ['intelligence', 'embeddingProvider'],
       type: 'select',
       options: ['auto', 'local', 'connection']
@@ -376,6 +397,15 @@ export function settingFields(agentIds: string[]): SettingField[] {
       type: 'select',
       options: ['vs-dark', 'vs', 'hc-black'],
       hint: 'Monaco color theme'
+    },
+    {
+      cat: 'editor',
+      label: 'Completion model',
+      path: ['editor', 'completionModel'],
+      type: 'select',
+      options: ['', ...Object.keys(completions)],
+      optionLabels: { '': 'Use chat selection', ...completions },
+      hint: 'Choose an installed local model for inline suggestions. Switching models can add load time.'
     },
     {
       cat: 'editor',

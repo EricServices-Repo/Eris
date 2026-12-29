@@ -14,7 +14,6 @@ import type {
   ChatThread,
   ChatMessage,
   FileEntry,
-  BuiltinModelStatus,
   GpuAccelStatus,
   HfGgufSearchHit,
   LocalModelStatus,
@@ -291,16 +290,9 @@ export interface IdeApi {
   }) => Promise<ModelsStatus>
   /** Background-load a selected or default ready GGUF into the llama worker. */
   warmLocalModel: (modelRef?: string) => Promise<{ ok: boolean; model?: string; error?: string }>
-  builtinModelStatus: () => Promise<BuiltinModelStatus[]>
-  downloadBuiltinModel: (id?: string) => Promise<BuiltinModelStatus>
-  deleteBuiltinModel: (id?: string) => Promise<boolean>
-  verifyBuiltinModel: (id?: string) => Promise<{
-    ok: boolean
-    digest?: string
-    expected?: string | null
-    error?: string
-  }>
-  cancelBuiltinDownload: () => Promise<boolean>
+  legacyModelFiles: () => Promise<Array<{ name: string; bytes: number }>>
+  importLegacyModel: (name: string) => Promise<void>
+  trashLegacyModel: (name: string) => Promise<Array<{ name: string; bytes: number }>>
   /** Local GGUFs that run inside Eris (no Ollama). */
   localModelStatus: () => Promise<LocalModelStatus[]>
   downloadLocalModel: (id: string) => Promise<LocalModelStatus>
@@ -322,7 +314,6 @@ export interface IdeApi {
   ollamaPull: (name: string) => Promise<{ ok: boolean; model?: string; error?: string }>
   ollamaDelete: (name: string) => Promise<{ ok: boolean; error?: string }>
   onOllamaPullProgress: (cb: (p: OllamaPullProgress) => void) => () => void
-  onBuiltinDownloadProgress: (cb: (status: BuiltinModelStatus) => void) => () => void
   listAgents: () => Promise<ResolvedAgent[]>
   getProjectAgents: () => Promise<ProjectAgentsConfig>
   saveProjectAgents: (config: ProjectAgentsConfig) => Promise<ProjectAgentsConfig>
@@ -422,6 +413,7 @@ export interface IdeApi {
   listQueuedChat: (workspacePath: string | null, threadId: string) => Promise<import('./chat-queue').QueuedChatDraft[]>
   removeQueuedChat: (workspacePath: string | null, threadId: string, requestId: string) => Promise<void>
   onChatAccepted: (cb: (data: { requestId: string }) => void) => () => void
+  listChatActivity: () => Promise<import('./chat-jobs').ChatActivity[]>
   getLatestChatJob: (threadId?: string | null) => Promise<ChatJobSnapshot | null>
   stopChat: (requestId?: string) => Promise<boolean>
   /** Absolute path of a dropped File ('' when it has none) */
@@ -466,12 +458,12 @@ export interface IdeApi {
       reply?: string
     }) => void
   ) => () => void
-  onChatThinking: (cb: (data: { requestId: string; chunk: string }) => void) => () => void
+  onChatThinking: (cb: (data: { requestId: string; chunk: string; streamSequence?: number }) => void) => () => void
   /** The model's own reasoning, separate from tool progress (#573). */
-  onChatReasoning: (cb: (data: { requestId: string; chunk: string }) => void) => () => void
+  onChatReasoning: (cb: (data: { requestId: string; chunk: string; streamSequence?: number }) => void) => () => void
   onChatProgress: (cb: (data: { requestId: string; step: number; chars: number; elapsedMs: number }) => void) => () => void
   onChatAnswer: (
-    cb: (data: { requestId: string; chunk: string; replace?: boolean }) => void
+    cb: (data: { requestId: string; chunk: string; streamSequence?: number; replace?: boolean }) => void
   ) => () => void
   onChatDone: (
     cb: (data: {

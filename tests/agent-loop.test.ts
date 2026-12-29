@@ -1,3 +1,4 @@
+import { progressDecision } from '../electron/main/services/agent/progress-policy'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, existsSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -434,4 +435,18 @@ describe('Auto story request through the actual answer-only agent loop', () => {
       }
     }
   )
+})
+
+it('assigns one reason to each recovery transition and bounds the second window', () => {
+  const idle = { idleSteps: 5, quietMs: 200000, quietLimitSeconds: 180, identicalRejects: 0,
+    rejectedSinceProgress: 0, modelCallTimedOut: false, recoveries: 0 }
+  expect(progressDecision(idle).action).toBe('continue')
+  expect(progressDecision({ ...idle, idleSteps: 6 })).toEqual({
+    action: 'recover', reason: 'no-new-evidence', limit: 6
+  })
+  expect(progressDecision({ ...idle, rejectedSinceProgress: 2 }).reason).toBe('no-progress-timeout')
+  expect(progressDecision({ ...idle, identicalRejects: 2 }).reason).toBe('repeated-rejection')
+  expect(progressDecision({ ...idle, identicalRejects: 2, modelCallTimedOut: true }).reason).toBe('model-timeout')
+  expect(progressDecision({ ...idle, recoveries: 1, idleSteps: 2 }).action).toBe('continue')
+  expect(progressDecision({ ...idle, recoveries: 1, idleSteps: 3 }).action).toBe('stop')
 })

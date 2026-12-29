@@ -16,12 +16,6 @@ import { join } from 'path'
 import * as paths from '../electron/main/services/paths'
 import { devModels } from '../electron/dev/models'
 import {
-  deleteBuiltinModel,
-  downloadBuiltinModel,
-  localModelPath,
-  verifyBuiltinModel
-} from '../electron/main/services/builtin-model'
-import {
   deleteLocalModel,
   downloadLocalModel,
   findLocalEntry,
@@ -76,13 +70,13 @@ afterEach(() => {
 })
 
 describe('Eris-Dev shared model discovery without symlink privileges', () => {
-  it('lists shared Composer and Hub downloads and resolves the same files for inference', async () => {
+  it('lists shared Hub downloads without exposing retired models', async () => {
     expect((await devModels()).map((model) => model.id)).toEqual(
       expect.arrayContaining([local.ref])
     )
-    expect(localModelPath(builtin as never)).toBe(shared('builtin', builtin.filename))
+    expect((await devModels()).map((model) => model.id)).not.toContain(builtin.ref)
     expect(localModelFilePath(findLocalEntry(local.ref)!)).toBe(shared('local', local.filename))
-    expect(readdirSync(join(root, 'Eris-Dev', 'models', 'builtin'))).toEqual([])
+    expect(existsSync(join(root, 'Eris-Dev', 'models', 'builtin'))).toBe(false)
     expect(readdirSync(join(root, 'Eris-Dev', 'models', 'local'))).toEqual([])
   })
 
@@ -107,7 +101,6 @@ describe('Eris-Dev shared model discovery without symlink privileges', () => {
   it('does not delete borrowed model files or metadata', () => {
     const originalCatalog = readFileSync(shared('local', 'catalog-extra.json'), 'utf8')
     deleteLocalModel(local.id)
-    deleteBuiltinModel(builtin.id)
     expect(existsSync(shared('local', local.filename))).toBe(true)
     expect(existsSync(shared('builtin', builtin.filename))).toBe(true)
     expect(readFileSync(shared('local', 'catalog-extra.json'), 'utf8')).toBe(originalCatalog)
@@ -117,23 +110,8 @@ describe('Eris-Dev shared model discovery without symlink privileges', () => {
 
   it('reuses valid shared downloads without starting another download', async () => {
     expect((await downloadLocalModel(local.id)).ready).toBe(true)
-    expect((await downloadBuiltinModel(builtin.id)).ready).toBe(true)
     expect(existsSync(own('local', local.filename))).toBe(false)
     expect(existsSync(own('builtin', builtin.filename))).toBe(false)
-  })
-
-  it('verifies borrowed weights without writing a sidecar into Eris', async () => {
-    expect((await verifyBuiltinModel(builtin.id)).ok).toBe(true)
-    expect(existsSync(shared('builtin', `${builtin.filename}.sha256`))).toBe(false)
-  })
-
-  it('reports borrowed corruption without deleting the Eris file', async () => {
-    writeFileSync(shared('builtin', builtin.filename), Buffer.alloc(64))
-    expect(await verifyBuiltinModel(builtin.id)).toMatchObject({
-      ok: false,
-      error: expect.stringContaining('Repair it in Eris')
-    })
-    expect(existsSync(shared('builtin', builtin.filename))).toBe(true)
   })
 
   it.skipIf(process.platform === 'win32')(

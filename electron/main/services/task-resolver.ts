@@ -1,3 +1,4 @@
+import { intakeHistory } from './history-selection'
 import { INTENT_GUIDE, INTENT_RULES } from '../../../src/shared/intent-guide'
 import { z } from 'zod'
 import type { AppSettings, ChatIntent } from '../../../src/shared/settings-schema'
@@ -186,9 +187,14 @@ export async function resolveTaskIntent(input: ResolveTaskInput): Promise<ChatIn
 // can ask for clarification when no classifier decision is available.
 function unresolvedLocalizedEdit(text: string): boolean {
   const request = requestTextForIntent(text).trim().normalize('NFC')
-  const imperative = /^(?:crea|modifica|corrige|añade|crée|créez|modifiez|corrigez|ajoutez|erstelle|erstellen sie|ändere|ändern sie|korrigiere|crie|altere|corrija|adicione)\s/iu
-  const project = /(?:en (?:este|el) proyecto|dans (?:ce|le) projet|in (?:diesem|dem) projekt|(?:neste|no) projeto)\b/iu
-  return imperative.test(request) && (project.test(request) || asksForCodeDestination(request))
+  // A localized imperative is a reason to clarify when resolution fails.
+  // It never grants authority. Keep questions and quoted examples out of this fallback.
+  if (/[?？]$/.test(request)) return false
+  if (/^(?:请|請)?(?:在|修改|创建|建立|添加).*(?:此|这个|這個|当前|當前)(?:项目|專案)/u.test(request) ||
+      /^(?:この|現在の)プロジェクト.*(?:作成|修正|追加|変更)して(?:ください)?[。！!]?$/u.test(request)) return true
+  const imperative = /^(?:aggiungi|crea|correggi|wijzig|maak|voeg|создай|измени|добавь|modifica|corrige|añade|crée|créez|modifiez|corrigez|ajoutez|erstelle|erstellen sie|ändere|ändern sie|korrigiere|crie|altere|corrija|adicione)\s/iu
+  const project = /(?:in questo progetto|in dit project|en (?:este|el) proyecto|dans (?:ce|le) projet|in (?:diesem|dem) projekt|(?:neste|no) projeto)\b/iu
+  return imperative.test(request) && (project.test(request) || /в (?:этом |текущем )?проекте(?:\s|[.!]|$)/iu.test(request) || asksForCodeDestination(request))
 }
 
 /** The resolved intent with its source, rule, failure reason and timing. */
@@ -282,10 +288,7 @@ export async function resolveTaskDecision(input: ResolveTaskInput): Promise<Inte
             {
               role: 'user',
               content: JSON.stringify({
-                history: input.omitModelHistory ? undefined : input.history?.slice(-6).map((message) => ({
-                  role: message.role,
-                  content: message.content.slice(0, 1200)
-                })),
+                history: input.omitModelHistory ? undefined : input.history && intakeHistory(input.history),
                 request: input.text
               })
             }

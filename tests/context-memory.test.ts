@@ -479,3 +479,28 @@ it('preserves warm overlap when canonical metadata property order differs from a
   expect(store.has('t')).toBe(true)
   expect(store.usage('t').activeBytes).toBeGreaterThan(0)
 })
+
+it('limits CPU search to explicit, eligible conversation sources and keeps lexical fallback', async () => {
+  const store = new ContextMemoryStore()
+  install(store, 'search', [
+    message('a', 'OAuth callback handler'),
+    message('b', 'Unrelated note'),
+    message('c', 'Excluded message')
+  ])
+  let calls = 0
+  const semanticScores = async (_query: string, documents: string[]) => {
+    calls++
+    expect(documents).toEqual(['OAuth callback handler'])
+    return [0.9]
+  }
+  const options = { excludeId: 'c', coveredSourceIds: ['b'], semanticScores }
+  await store.select('search', 'login', options)
+  expect(calls).toBe(0)
+  const search = await store.select('search', 'login', { ...options, explicitSearch: true })
+  expect(search.prompt.text).toContain('OAuth callback handler')
+  expect(calls).toBe(1)
+  const fallback = await store.select('search', 'OAuth', {
+    ...options, explicitSearch: true, semanticScores: async () => null
+  })
+  expect(fallback.prompt.text).toContain('OAuth callback handler')
+})

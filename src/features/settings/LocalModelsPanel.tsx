@@ -1,3 +1,4 @@
+import { isRetiredComposerModel } from '@/shared/legacy-model-ref'
 import { useEffect, useMemo, useState } from 'react'
 import type { HfGgufSearchHit, LocalModelStatus } from '@/shared/settings-schema'
 import type { ApplySetting } from './fields'
@@ -63,6 +64,11 @@ export function LocalModelsPanel({
   const [view, setView] = useState<(typeof MODEL_VIEWS)[number]['id']>('recommended')
   const [query, setQuery] = useState('')
   const [hubQuery, setHubQuery] = useState('')
+  const [legacy, setLegacy] = useState<Array<{ name: string; bytes: number }>>([])
+  const [cleanupError, setCleanupError] = useState(false)
+  useEffect(() => {
+    void window.ide.legacyModelFiles().then(setLegacy).catch(() => setCleanupError(true))
+  }, [])
   const [hubPage, setHubPage] = useState(0)
   const activeHubQuery = view === 'hub' ? hubQuery.trim() : ''
   const [family, setFamily] = useState('all')
@@ -175,7 +181,7 @@ export function LocalModelsPanel({
       .downloadLocalModel(m.id)
       .then(async () => {
         await load()
-        if (!defaultModel || defaultModel.startsWith('builtin:composer')) {
+        if (!defaultModel || isRetiredComposerModel(defaultModel)) {
           await apply(['models', 'defaultModel'], m.ref)
         }
       })
@@ -195,7 +201,7 @@ export function LocalModelsPanel({
       .then(async (status) => {
         setDownloadingId(status.id)
         await load()
-        if (!defaultModel || defaultModel.startsWith('builtin:composer')) {
+        if (!defaultModel || isRetiredComposerModel(defaultModel)) {
           await apply(['models', 'defaultModel'], status.ref)
         }
       })
@@ -312,11 +318,40 @@ export function LocalModelsPanel({
     )
   }
 
+  const [importing, setImporting] = useState('')
+  const [importError, setImportError] = useState('')
   const hubPageCount = Math.ceil(hfHits.length / HUB_PAGE_SIZE)
   const hubPageStart = hubPage * HUB_PAGE_SIZE
 
   return (
     <div className="text-models">
+      {view === 'installed' && legacy.map(({ name, bytes }) => (
+        <div key={name}>
+          Retired download · {name} ({(bytes / 1e9).toFixed(2)} GB)
+          <button type="button" className="btn" disabled={!!importing} onClick={async () => {
+            setImporting(name)
+            setImportError('')
+            try {
+              await window.ide.importLegacyModel(name)
+              await load()
+            } catch (error) {
+              setImportError(error instanceof Error ? error.message : 'Could not import this model.')
+            } finally {
+              setImporting('')
+            }
+          }}>{importing === name ? 'Verifying copy…' : 'Copy to local models'}</button>
+          <button type="button" className="btn" disabled={!!importing} onClick={async () => {
+            setCleanupError(false)
+            try {
+              setLegacy(await window.ide.trashLegacyModel(name))
+            } catch {
+              setCleanupError(true)
+            }
+          }}>Move to trash…</button>
+        </div>
+      ))}
+      {view === 'installed' && importError && <p role="alert">{importError}</p>}
+      {view === 'installed' && cleanupError && <p role="alert">Could not manage retired downloads.</p>}
       <div className="text-models-views" role="group" aria-label="Model library">
         {MODEL_VIEWS.map(({ id, label }) => (
           <button

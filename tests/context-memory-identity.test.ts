@@ -87,7 +87,7 @@ describe('memory namespace registration', () => {
   })
   it('keeps symlink aliases of a folder in one namespace', () => {
     const alias = join(parent, 'alias')
-    symlinkSync(root, alias)
+    symlinkSync(root, alias, process.platform === 'win32' ? 'junction' : 'dir')
     expect(memoryKey(alias, 't')).toBe(memoryKey(root, 't'))
     rememberWorkspace(alias)
     expect(registeredWorkspaceId(alias)).toBe(registeredWorkspaceId(root))

@@ -92,7 +92,7 @@ export function conversationThreadRecall(
         projectRoot,
         tokens,
         signal,
-        deadlineMs: PULL_DEADLINE_MS,
+        deadlineMs: settings.intelligence.cpuSemanticSearch ? 6000 : PULL_DEADLINE_MS,
         explicitSearch: true
       })
       return { items: prompt.items ?? [], coverage: prompt.manifest.coverage }

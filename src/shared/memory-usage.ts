@@ -47,6 +47,7 @@ export type MemoryUsageStatus = {
     warmConversations: number
   }
   rendererHistoryBytes: number
+  memoryProcess?: { rss: number; owned: number; at: number }
   process: { rss: number; heapUsed: number }
   archive: ArchiveMemoryUsage | null
   archiveError: string | null

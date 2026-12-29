@@ -92,9 +92,25 @@ export interface TaskTurnResult {
   offeredRecommendations: TaskRecommendation[]
   changedFiles: string[]
   answerDigest: string
+  /** Versioned digest of the named file set at an explicit continuation boundary. */
+  fileReceipt?: { version: 1; digest: string }
   /** Per-recommendation accounting for a turn that implemented earlier recommendations. */
   recommendationStatus?: RecommendationStatus[]
   requirements?: RequirementProgress[]
+}
+
+/** One rendered-text observation, never proof of other behavior or an entire task. */
+export interface PreviewCheckEvidence {
+  kind: 'visible-text'
+  scope: 'task-preview'
+  status: 'passed' | 'failed'
+  taskRevision: number
+  requirementIds: string[]
+}
+
+export function previewCheckSummary(check: PreviewCheckEvidence): string {
+  const target = check.requirementIds.length ? 'Requested visible text' : 'Agent-selected visible text'
+  return target + ' check ' + check.status + ' in the local preview.'
 }
 
 export interface ProjectCheckEvidence {
@@ -122,6 +138,7 @@ export interface TaskCompletionEvidence {
   execution: 'completed' | 'incomplete'
   verification: 'passed' | 'failed' | 'not-run'
   projectCheck?: ProjectCheckEvidence
+  previewCheck?: PreviewCheckEvidence
   requirements?: RequirementProgress[]
   assessment: {
     status: 'supported' | 'partial' | 'unresolved' | 'not-run'

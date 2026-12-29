@@ -27,7 +27,7 @@ import type { AgentRunnerEvent } from './agent/types'
 import { buildChatMessages, type BuiltChatMessage } from './chat-prompt'
 import type { ContextAllocation } from '../../../src/shared/context-allocation'
 import { planChatTurn } from './chat-router'
-import { asksToResumeFileRequirements, createTaskContract } from './task-intake'
+import { asksToResumeFileRequirements, createTaskContract, fileReceipt } from './task-intake'
 import { resolveTaskDecision } from './task-resolver'
 import { executionPlanFor } from './execution-plan'
 import { appendTaskEvent } from './task-ledger'
@@ -315,6 +315,7 @@ export function completeChatTurnTask(
       offeredRecommendations: offersAdvice ? extractRecommendations(outcome.answer) : [],
       changedFiles: [...new Set(outcome.changedFiles)].sort(),
       answerDigest: stableHash(outcome.answer),
+      ...(missingTargets && outcome.terminal !== 'error' ? { fileReceipt: fileReceipt(task) } : {}),
       ...(requirements.length ? { requirements } : {}),
       ...(task.recommendations.length && task.deliverable === 'patch'
         ? { recommendationStatus: recommendationAccounting(outcome.answer, task.recommendations) }

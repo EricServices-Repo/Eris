@@ -49,6 +49,7 @@ vi.mock('../electron/main/services/settings', () => ({
   })
 }))
 vi.mock('../electron/main/services/context-memory', () => ({
+  lastMemoryProcessSample: () => ({ rss: 9876, owned: 8765, at: 1 }),
   memoryKey: (root: string | null, id: string) => `${root}:${id}`,
   warmConversationMemory: vi.fn(),
   invalidateConversationMemory: vi.fn(),
@@ -220,6 +221,7 @@ describe('Read-only memory usage IPC', () => {
     vi.mocked(workspaceRequest).mockRejectedValueOnce(new Error('private filesystem detail'))
     const result = await read()
     expect(result.archive).toBeNull()
+    expect(result.memoryProcess).toEqual({ rss: 9876, owned: 8765, at: 1 })
     expect(result.archiveError).toBe('Saved history usage is temporarily unavailable.')
     expect(result.cache.warmConversations).toBe(0)
     expect(result.archiveError).not.toContain('private')

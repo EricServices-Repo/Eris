@@ -510,6 +510,8 @@ function describeEvalCheck(item: EvalCheck): string {
       return `matches /${item.pattern}/`
     case 'typescript_compile':
       return `Typecheck ${item.files.join(', ')}`
+    case 'route_reachability':
+      return 'Check reachable destinations from ' + item.start + ' in ' + item.path
     case 'json_transition':
       return `Verify a pre-turn to final JSON field transition in ${item.path}`
     case 'json_shape':

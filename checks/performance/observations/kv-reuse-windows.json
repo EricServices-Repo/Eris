@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "evidence": "live-hardware",
+  "boundary": "node-llama-cpp context sequence directly; not the Eris turn loop",
+  "model": "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
+  "modelBytes": 4683074336,
+  "runtime": {
+    "nodeLlamaCpp": "3.22.1",
+    "gpu": "vulkan"
+  },
+  "host": {
+    "platform": "win32",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i9-14900K",
+    "totalMemoryBytes": 68557799424
+  },
+  "contextSize": 8192,
+  "gpuLayers": 29,
+  "historyTurns": 24,
+  "repeats": 3,
+  "scenarios": {
+    "fresh": {
+      "firstTokenMsMedian": 1587,
+      "firstTokenMs": [
+        21397,
+        1568,
+        1587
+      ],
+      "evaluatedTokensMedian": 3268
+    },
+    "retained": {
+      "firstTokenMsMedian": 78,
+      "firstTokenMs": [
+        1161,
+        63,
+        78
+      ],
+      "evaluatedTokensMedian": 19
+    },
+    "parked": {
+      "firstTokenMsMedian": 129,
+      "firstTokenMs": [
+        123,
+        129,
+        130
+      ],
+      "evaluatedTokensMedian": 19,
+      "includesLoad": true
+    }
+  },
+  "parking": {
+    "stateFileBytes": 186707504,
+    "saveMsMedian": 113,
+    "loadMsMedian": 65
+  }
+}

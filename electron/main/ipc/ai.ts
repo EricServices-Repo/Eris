@@ -1,3 +1,5 @@
+import { completionModel } from '../../../src/shared/inline-completion'
+import { currentLoadedModel } from '../services/model-runtime'
 import { ipcMain } from 'electron'
 import { getResolvedSettings } from '../services/settings'
 import { completeAtCursor, inlineEdit } from '../services/inline-ai'
@@ -17,14 +19,15 @@ export function registerAiIpc(): void {
         requestId?: string
       }
     ) => {
-      // Don't steal the llama sequence while Composer is streaming.
-      if (appState.chatStreamActive) {
+      const settings = getResolvedSettings(appState.currentWorkspace)
+      // During a chat, only a resident local model may take an opportunistic slot.
+      if (appState.chatStreamActive && currentLoadedModel()?.ref !== completionModel(settings)) {
         return { ok: false, error: 'Busy', requestId: payload.requestId }
       }
-      const settings = getResolvedSettings(appState.currentWorkspace)
       const requestId = payload.requestId || `complete-${Date.now()}`
       abortAllCompletes()
       const ac = new AbortController()
+      const timer = setTimeout(() => ac.abort(), appState.chatStreamActive ? 750 : 5000)
       completeControllers.set(requestId, ac)
       try {
         const result = await completeAtCursor({
@@ -38,6 +41,7 @@ export function registerAiIpc(): void {
         })
         return { ...result, requestId }
       } finally {
+        clearTimeout(timer)
         completeControllers.delete(requestId)
       }
     }

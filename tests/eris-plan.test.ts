@@ -37,3 +37,16 @@ describe('eris plan', () => {
     expect(meterAgainstLimit(10, 75).remaining).toBe(65)
   })
 })
+
+it('keeps aggregate chat usage separate from hosted quota and cloud job admission', async () => {
+  const { getDefaults } = await import('../electron/main/services/settings')
+  const { getUsageEntitlement, assertCloudJobWithinPlan } = await import('../electron/main/services/eris-entitlements')
+  const settings = structuredClone(getDefaults())
+  settings.ericServices.plan = 'free'
+  settings.ericServices.planLimits = { dailyRequests: 0, dailyTokens: 0, cloudJobsPerDay: 1 }
+  const secret = () => null
+  expect(getUsageEntitlement(settings, secret)).toMatchObject({ overLimit: false, blockedReason: null })
+  expect(() => assertCloudJobWithinPlan(settings, secret)).not.toThrow()
+  settings.ericServices.planLimits.cloudJobsPerDay = 0
+  expect(() => assertCloudJobWithinPlan(settings, secret)).toThrow('Cloud Agent limit reached')
+})

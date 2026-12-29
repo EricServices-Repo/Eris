@@ -51,7 +51,16 @@ function read(workspaceId: string): Read {
       offset += received
     }
     if (offset !== info.size) return { unreadable: 'its size changed while it was being read' }
-    const file = ProjectFactFileSchema.parse(JSON.parse(bytes.toString('utf8', 0, offset)))
+    // Replacement characters would silently rewrite a corrupt fact on the next save.
+    let text: string
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset))
+    } catch {
+      return { unreadable: 'it is not valid UTF-8' }
+    }
+    const file = ProjectFactFileSchema.parse(JSON.parse(text))
+    if (file.facts.filter((fact) => fact.status === 'active').length > PROJECT_FACTS_MAX_ACTIVE)
+      return { unreadable: 'it exceeds the active fact limit' }
     if (new Set(file.facts.map((fact) => fact.id)).size !== file.facts.length)
       return { unreadable: 'it contains duplicate fact IDs' }
     return { file }
@@ -111,6 +120,8 @@ function save(workspaceId: string, file: ProjectFactFile) {
     null,
     2
   )
+  if (Buffer.byteLength(body) > PROJECT_FACTS_MAX_FILE_BYTES)
+    throw new Error('Project facts exceed 8 MiB. The previous facts were kept.')
   const next = `${path}.${randomUUID()}.tmp`
   let staged = false
   try {

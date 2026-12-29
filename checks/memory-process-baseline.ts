@@ -11,7 +11,7 @@ import {
   ContextMemoryStore,
   RECOVERY_RESERVATION_BYTES
 } from '../electron/main/services/context-memory-store'
-import { ContextMemorySettingsSchema, emptyMemoryControls } from '../src/shared/context-memory'
+import { CONTEXT_MEMORY_MAX_MIB, ContextMemorySettingsSchema, emptyMemoryControls } from '../src/shared/context-memory'
 import { performanceQuantiles } from '../src/shared/performance-budget'
 import { buildCorpus } from './context-gate'
 
@@ -120,7 +120,7 @@ export async function measureMemoryBaseline(
     ContextMemorySettingsSchema.parse({
       // Room above the fill for the ranking scratch the store reserves before a select.
       maxMemoryMiB: Math.min(
-        1024,
+        CONTEXT_MEMORY_MAX_MIB,
         Math.ceil(Math.max(...steps) / FILL + RECOVERY_RESERVATION_BYTES / MiB)
       ),
       maxThreadMiB: Math.max(4, threadMiB),

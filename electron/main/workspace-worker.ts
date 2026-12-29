@@ -1,3 +1,4 @@
+import { ProcessRecallStore } from './services/process-recall'
 import { captureContextEvidence, validateContextEvidence } from './services/context-evidence-worker'
 import { parentPort } from 'worker_threads'
 import { readFileSync } from 'fs'
@@ -11,6 +12,7 @@ import {
 } from './services/chat-database'
 import type { WorkspaceRequest } from './services/workspace-worker-protocol'
 
+const recall = new ProcessRecallStore()
 export async function handleWorkspaceRequest(request: WorkspaceRequest): Promise<unknown> {
   switch (request.type) {
     case 'tree':
@@ -32,6 +34,11 @@ export async function handleWorkspaceRequest(request: WorkspaceRequest): Promise
         return null
       }
     }
+    case 'context-rank':
+      return recall.rank(chatDatabase(request.dir), request)
+    case 'context-release':
+      recall.clear(request.key)
+      return true
     case 'context-replay':
       return chatDatabase(request.dir).replayContextChanges(request.limit)
     case 'context-changes':
@@ -99,12 +106,23 @@ export async function handleWorkspaceRequest(request: WorkspaceRequest): Promise
   }
 }
 let queue = Promise.resolve()
-parentPort?.on('message', ({ id, request }: { id: number; request: WorkspaceRequest }) => {
+type Envelope = { id: number; request: WorkspaceRequest }
+const reply = (value: object) => {
+  if (parentPort) parentPort.postMessage(value)
+  else process.parentPort?.postMessage(value)
+}
+function receive({ id, request }: Envelope) {
   queue = queue.then(async () => {
     try {
-      parentPort?.postMessage({ id, result: await handleWorkspaceRequest(request) })
+      reply({ id, result: await handleWorkspaceRequest(request) })
     } catch (error) {
-      parentPort?.postMessage({ id, error: error instanceof Error ? error.message : String(error) })
+      reply({ id, error: error instanceof Error ? error.message : String(error) })
     }
   })
+}
+
+if (parentPort) parentPort.on('message', receive)
+else process.parentPort?.on('message', ({ data }) => {
+  if (typeof data?.request?.type === 'string' &&
+    (data.request.type.startsWith('context-') || data.request.type === 'shutdown')) receive(data)
 })

@@ -16,8 +16,6 @@ export const appState = {
   get workspaceEpoch() {
     return workspaceEpoch
   },
-  chatAbort: null as AbortController | null,
-  /** True while a chat:stream invoke is in flight (not merely holding the last AbortController). */
-  chatStreamActive: false,
-  activeChatRequestId: null as string | null
+  /** All live requests, including stopped work still unwinding. */
+  chatStreamActive: false
 }

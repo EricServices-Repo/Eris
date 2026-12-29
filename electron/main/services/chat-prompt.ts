@@ -1,7 +1,8 @@
 import { modelInputBudget } from '../../../src/shared/model-context'
 import type { AppSettings, ChatPromptInput } from '../../../src/shared/settings-schema'
 import { contractForAgent, READ_ONLY_ROLE_NOTE } from '../../../src/shared/agent-contract'
-import { modelHistoryContent } from '../../../src/shared/posted-answer'
+import { compactHistory } from './history-selection'
+export { compactHistory } from './history-selection'
 import {
   allocateContext,
   historyChars,
@@ -44,73 +45,6 @@ function workspaceDiscussions(
     jobs = []
   }
   return formatAgentDiscussions({ jobs, query, maxItems: 3, maxChars: 2200 })
-}
-
-/** Both sides of the last three exchanges fit even when each message is very long. */
-const MIN_RECENT_MESSAGES = 6
-const SUMMARY_MIN_CHARS = 2_200
-const SUMMARY_CHARS_PER_MESSAGE = 184
-
-export function compactHistory(
-  history: ChatPromptInput['history'],
-  maxChars: number
-): { recent: ChatPromptInput['history']; summary: string; coveredSourceIds: string[] } {
-  // Host status notes in stored replies are for the user, not the model (#502). Both
-  // callers go through here, so recall coverage and the prompt see the same text.
-  const messages = history
-    .filter((message) => message.role === 'user' || message.role === 'assistant')
-    .map((message) =>
-      message.role === 'assistant' ? { ...message, content: modelHistoryContent(message.content || '') } : message
-    )
-    .filter((message) => message.role === 'user' || message.content)
-  // Reserve space for both sides of the conversation: a long model answer
-  // must not evict the user's request that defines what "those changes" means.
-  const perMessage = Math.floor(
-    maxChars / Math.max(1, Math.min(MIN_RECENT_MESSAGES, messages.length))
-  )
-  let firstSelected = messages.length
-  let spent = 0
-  while (firstSelected > 0) {
-    const cost = Math.min(perMessage, messages[firstSelected - 1]!.content?.length ?? 0)
-    if (messages.length - firstSelected >= MIN_RECENT_MESSAGES && spent + cost > maxChars) break
-    spent += cost
-    firstSelected--
-  }
-  const tail = messages.slice(firstSelected)
-  const selected = tail.map((message) => {
-    const content = message.content || ''
-    if (content.length <= perMessage) return message
-    const marker = '\n[earlier content shortened]\n'
-    if (perMessage <= marker.length) return { ...message, content: content.slice(0, perMessage) }
-    const keep = perMessage - marker.length
-    const head = Math.ceil(keep * 0.65)
-    return {
-      ...message,
-      content: content.slice(0, head) + marker + (keep > head ? content.slice(-(keep - head)) : '')
-    }
-  })
-
-  const summaryChars = Math.min(
-    Math.floor(maxChars / 3),
-    Math.max(SUMMARY_MIN_CHARS, Math.floor(maxChars / 8))
-  )
-  const older = messages.slice(0, firstSelected)
-  const summary = older
-    .slice(-Math.ceil(summaryChars / SUMMARY_CHARS_PER_MESSAGE))
-    .map((message) => {
-      const who = message.role === 'user' ? 'User' : message.agentName || 'Assistant'
-      const excerpt = message.content.replace(/\s+/g, ' ').trim().slice(0, 240)
-      return excerpt ? `${who}: ${excerpt}` : ''
-    })
-    .filter(Boolean)
-    .join('\n')
-    .slice(-summaryChars)
-  // A shortened turn/summary does not cover the complete source. Never suppress
-  // its unrepresented history merely because a prefix was admitted.
-  const coveredSourceIds = tail.flatMap((message) =>
-    message.id && message.content.length <= perMessage ? [message.id] : []
-  )
-  return { recent: selected, summary, coveredSourceIds }
 }
 
 function fence(label: string, path: string, language: string, content: string, max: number) {

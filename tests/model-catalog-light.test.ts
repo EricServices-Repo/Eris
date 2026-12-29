@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatAvailableModelsPrompt, getModelsStatus } from '../electron/main/services/model-catalog'
+import { formatAvailableModelsPrompt, getModelsStatus, resolveConnectionForModel } from '../electron/main/services/model-catalog'
 import { getDefaults } from '../electron/main/services/settings'
 import type { AppSettings } from '../src/shared/settings-schema'
 
@@ -50,4 +50,13 @@ it('keeps retired downloads out of model recommendations even with an old defaul
   expect(prompt).toContain('Chat selection: auto')
   expect(prompt).toContain('Settings default: auto')
   expect(prompt).not.toMatch(/builtin:composer|Built-in Composer/)
+})
+
+it('never routes retired references or advertises them on local connections', () => {
+  const settings = settingsWithConnection()
+  expect(resolveConnectionForModel(settings, 'builtin:composer-lite')).toBeNull()
+  expect(resolveConnectionForModel(settings, 'builtin:composer')).toBeNull()
+  expect(resolveConnectionForModel(settings, 'local:example')).toMatchObject({
+    provider: 'local', models: ['local:example']
+  })
 })

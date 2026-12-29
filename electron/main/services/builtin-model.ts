@@ -1,3 +1,5 @@
+import { isLegacyModelRef } from '../../../src/shared/legacy-model-ref'
+import { legacyModelFilename } from './legacy-model-files'
 import { idleWarmDecision } from './warm-policy'
 import { reportChatActivity } from './chat-activity'
 import { AsyncResource } from 'async_hooks'
@@ -14,11 +16,8 @@ import {
 import { createHash, randomUUID } from 'crypto'
 import {
   closeSync,
-  createWriteStream,
   existsSync,
-  mkdirSync,
   openSync,
-  readdirSync,
   readFileSync,
   readSync,
   statSync,
@@ -26,34 +25,21 @@ import {
   writeFileSync
 } from 'fs'
 import { join } from 'path'
-import { pipeline } from 'stream/promises'
-import { Transform } from 'stream'
 import type {
   AppSettings,
   BuiltinModelManifestEntry,
-  BuiltinModelStatus,
   ReasoningLevel
 } from '../../../src/shared/settings-schema'
 import { thoughtSegmentOptions } from './reasoning-split'
-import { builtinModelsDir, isSharedModelPath, modelReadPath, modelsManifestPath } from './paths'
+import { isSharedModelPath, modelsManifestPath } from './paths'
 import { logError, logInfo, logWarn } from './logger'
-import {
-  attachIdleTimeout,
-  bodyToNodeStream,
-  createThrottledProgress,
-  DOWNLOAD_IDLE_TIMEOUT_MS,
-  downloadFetch,
-  formatDownloadNetworkError,
-  publishDownloadedFile,
-  resolveDownloadTotal,
-  type DownloadPhase
-} from './http-download'
 import { applyLlamaGpuPreference, noteLlamaBackend, type LlamaGpuBackend } from './gpu-accel'
 import { getResolvedSettings } from './settings'
 import { clearLoadedModel, recordLoadedModel, updateLoadedAllocation } from './model-runtime'
 import {
   allocationFacts,
   contextLimits,
+  fullOffloadMmap,
   placeModel,
   REPLY_MAX_TOKENS,
   localPerformanceContextMax,
@@ -102,9 +88,6 @@ interface RuntimeState {
 
 let runtime: RuntimeState | null = null
 let runtimeRequestedContext = 0
-let downloadAbort: AbortController | null = null
-/** Serializes downloads so cancel + restart cannot interleave writes. */
-let downloadGate: Promise<void> = Promise.resolve()
 /** Serializes load/dispose so Stop + new chat cannot race Metal runtime. */
 let runtimeGate: Promise<void> = Promise.resolve()
 
@@ -116,11 +99,6 @@ function enqueueRuntime<T>(fn: () => Promise<T>): Promise<T> {
   )
   return run
 }
-const progressById = new Map<string, { downloaded: number; total: number; phase?: DownloadPhase }>()
-/** Active download id (survives Settings UI unmount). */
-let activeDownloadId: string | null = null
-const downloadErrorById = new Map<string, string>()
-
 function verifiedSidecarPath(modelPath: string): string {
   return `${modelPath}.sha256`
 }
@@ -133,6 +111,18 @@ function readVerifiedSidecar(modelPath: string): string | null {
   } catch {
     return null
   }
+}
+
+async function sha256File(path: string): Promise<string> {
+  const hash = createHash('sha256')
+  const { createReadStream } = await import('fs')
+  await new Promise<void>((resolve, reject) => {
+    const stream = createReadStream(path)
+    stream.on('data', (chunk) => hash.update(chunk))
+    stream.on('error', reject)
+    stream.on('end', () => resolve())
+  })
+  return hash.digest('hex')
 }
 
 function writeVerifiedSidecar(modelPath: string, sha256: string): void {
@@ -241,49 +231,15 @@ function ggufMetadataLooksSane(path: string): boolean {
   }
 }
 
-async function sha256File(path: string): Promise<string> {
-  const hash = createHash('sha256')
-  const { createReadStream } = await import('fs')
-  await new Promise<void>((resolve, reject) => {
-    const stream = createReadStream(path)
-    stream.on('data', (chunk) => hash.update(chunk))
-    stream.on('error', reject)
-    stream.on('end', () => resolve())
-  })
-  return hash.digest('hex')
-}
-
-function readManifest(): { builtinModels: BuiltinModelManifestEntry[] } {
-  return JSON.parse(readFileSync(modelsManifestPath(), 'utf8')) as {
-    builtinModels: BuiltinModelManifestEntry[]
+/** Metadata for historical transcripts only. Retired refs cannot start inference. */
+export function findBuiltinEntry(ref: string): BuiltinModelManifestEntry | null {
+  const filename = legacyModelFilename(ref)
+  if (!filename) return null
+  const manifest = JSON.parse(readFileSync(modelsManifestPath(), 'utf8')) as {
+    localModels?: BuiltinModelManifestEntry[]
   }
-}
-
-/** Prefer Lite as the default built-in Composer when present. */
-export function getComposerManifest(): BuiltinModelManifestEntry {
-  const manifest = readManifest()
-  const composers = manifest.builtinModels.filter((m) => m.role === 'composer')
-  const preferred =
-    composers.find((m) => m.tier === 'lite' || m.id === 'composer-lite') ??
-    composers.find((m) => m.id === 'composer') ??
-    composers[0] ??
-    manifest.builtinModels[0]
-  if (!preferred) throw new Error('No built-in composer model in manifest')
-  return preferred
-}
-
-export function findBuiltinEntry(idOrRef: string): BuiltinModelManifestEntry | null {
-  const manifest = readManifest()
-  const key = idOrRef.replace(/^builtin:/, '')
-  return (
-    manifest.builtinModels.find(
-      (m) => m.id === key || m.ref === idOrRef || m.ref === `builtin:${key}`
-    ) ?? null
-  )
-}
-
-export function localModelPath(entry: BuiltinModelManifestEntry): string {
-  return modelReadPath('builtin', entry.filename)
+  const entry = manifest.localModels?.find((item) => item.filename === filename)
+  return entry ? { ...entry, ref, role: 'local', tier: 'full' } : null
 }
 
 /** File looks like a complete GGUF of the expected size (not HTML / truncated / corrupt). */
@@ -316,346 +272,12 @@ export function isValidModelFile(path: string, entry: BuiltinModelManifestEntry)
   }
 }
 
-export function getBuiltinStatuses(): BuiltinModelStatus[] {
-  const manifest = readManifest()
-  mkdirSync(builtinModelsDir(), { recursive: true })
-  return manifest.builtinModels.map((entry) => {
-    const path = localModelPath(entry)
-    const installed = existsSync(path)
-    const valid = installed && isValidModelFile(path, entry)
-    const live = progressById.get(entry.id)
-    const downloadedBytes = installed ? statSync(path).size : (live?.downloaded ?? 0)
-    const total = live?.total || entry.approxBytes
-    const phase = downloadingPhase(entry.id, live?.phase)
-    let progress = total > 0 ? Math.min(1, downloadedBytes / total) : valid ? 1 : 0
-    if (phase === 'verifying') progress = Math.max(progress, 0.96)
-    if (phase === 'finalizing') progress = Math.max(progress, 0.99)
-    const downloading = activeDownloadId === entry.id
-    return {
-      id: entry.id,
-      ref: entry.ref,
-      name: entry.name,
-      displayName: entry.displayName,
-      description: entry.description,
-      family: entry.family,
-      parameters: entry.parameters,
-      quant: entry.quant,
-      filename: entry.filename,
-      downloadUrl: entry.downloadUrl,
-      approxBytes: entry.approxBytes,
-      installed,
-      ready: valid,
-      localPath: installed ? path : null,
-      downloadedBytes,
-      progress: valid ? 1 : progress,
-      tier: entry.tier,
-      downloading,
-      downloadPhase: downloading ? phase : null,
-      downloadError: downloadErrorById.get(entry.id) || null
-    }
-  })
-}
-
-function downloadingPhase(id: string, phase?: DownloadPhase): DownloadPhase | null {
-  if (activeDownloadId !== id) return null
-  return phase || 'downloading'
-}
-
 export function isBuiltinRef(model: string): boolean {
-  return model.startsWith('builtin:')
+  return isLegacyModelRef(model)
 }
 
 /** Built-in Composer or user-downloaded local GGUF (runs via node-llama-cpp). */
 export { isNativeGgufRef } from '../../../src/shared/model-destination'
-
-export async function ensureComposerDownloaded(
-  onProgress?: (status: BuiltinModelStatus) => void,
-  id?: string
-): Promise<BuiltinModelStatus> {
-  const entry = id ? (findBuiltinEntry(id) ?? getComposerManifest()) : getComposerManifest()
-  const statuses = getBuiltinStatuses()
-  const current = statuses.find((s) => s.id === entry.id)!
-  if (current.ready) return current
-  return downloadBuiltinModel(entry.id, onProgress)
-}
-
-/** True if the given builtin ref (or any composer) is ready to run. */
-export function isBuiltinModelReady(modelRef: string): boolean {
-  const statuses = getBuiltinStatuses()
-  if (!isBuiltinRef(modelRef)) return false
-  const entry = findBuiltinEntry(modelRef)
-  if (entry) return Boolean(statuses.find((s) => s.id === entry.id)?.ready)
-  return statuses.some((s) => s.ready)
-}
-
-/**
- * Exact-tier ready check — does not fall back to another builtin.
- * Use this for routing so Lite is never silently treated as Full (or vice versa).
- */
-export function resolveExactBuiltinRef(preferred: string): string | null {
-  if (!isBuiltinRef(preferred)) return null
-  const statuses = getBuiltinStatuses()
-  const entry = findBuiltinEntry(preferred)
-  if (!entry) return null
-  const status = statuses.find((s) => s.id === entry.id)
-  return status?.ready ? entry.ref : null
-}
-
-/** True when this exact builtin ref is downloaded and valid. */
-export function isExactBuiltinReady(preferred: string): boolean {
-  return Boolean(resolveExactBuiltinRef(preferred))
-}
-
-/**
- * Pick a ready builtin when the requested one is missing (Lite ↔ Full).
- * Prefer {@link resolveExactBuiltinRef} for routing decisions.
- */
-export function resolveReadyBuiltinRef(preferred: string): string | null {
-  const exact = resolveExactBuiltinRef(preferred)
-  if (exact) return exact
-  const statuses = getBuiltinStatuses()
-  const ready = statuses.find((s) => s.tier === 'lite' && s.ready) ?? statuses.find((s) => s.ready)
-  return ready?.ref ?? null
-}
-
-/** Recompute sha256, write sidecar on match, or remove corrupt file. */
-export async function verifyBuiltinModel(id: string): Promise<{
-  ok: boolean
-  digest?: string
-  expected?: string | null
-  error?: string
-}> {
-  const entry = findBuiltinEntry(id)
-  if (!entry) return { ok: false, error: 'Unknown model' }
-  const path = localModelPath(entry)
-  if (!existsSync(path)) return { ok: false, error: 'Model file not found' }
-  if (!ggufMetadataLooksSane(path)) {
-    unlinkQuiet(path)
-    unlinkQuiet(verifiedSidecarPath(path))
-    return {
-      ok: false,
-      error: isSharedModelPath(path)
-        ? 'Shared Eris model is corrupt. Repair it in Eris.'
-        : 'Corrupt GGUF metadata — file removed. Re-download.'
-    }
-  }
-  const digest = await sha256File(path)
-  if (entry.sha256 && digest !== entry.sha256.toLowerCase()) {
-    unlinkQuiet(path)
-    unlinkQuiet(verifiedSidecarPath(path))
-    return {
-      ok: false,
-      digest,
-      expected: entry.sha256,
-      error: isSharedModelPath(path)
-        ? 'Shared Eris model checksum mismatch. Repair it in Eris.'
-        : 'Checksum mismatch — file removed. Re-download.'
-    }
-  }
-  writeVerifiedSidecar(path, digest)
-  return { ok: true, digest, expected: entry.sha256 }
-}
-
-export function deleteBuiltinModel(id: string): boolean {
-  const entry = readManifest().builtinModels.find((m) => m.id === id)
-  if (!entry) return false
-  const target = join(builtinModelsDir(), entry.filename)
-  if (runtime?.modelPath === target) {
-    void disposeRuntime()
-  }
-  unlinkQuiet(target)
-  unlinkQuiet(verifiedSidecarPath(target))
-  try {
-    const dir = builtinModelsDir()
-    const base = `${entry.filename}.partial.`
-    for (const name of readdirSync(dir)) {
-      if (name === `${entry.filename}.partial` || name.startsWith(base)) {
-        unlinkQuiet(join(dir, name))
-      }
-    }
-  } catch {
-    // ignore
-  }
-  progressById.delete(id)
-  logInfo('Builtin model deleted', { id })
-  return true
-}
-
-export async function downloadBuiltinModel(
-  id: string,
-  onProgress?: (status: BuiltinModelStatus) => void
-): Promise<BuiltinModelStatus> {
-  const entry = readManifest().builtinModels.find((m) => m.id === id)
-  if (!entry) throw new Error(`Unknown built-in model: ${id}`)
-
-  mkdirSync(builtinModelsDir(), { recursive: true })
-  const target = join(builtinModelsDir(), entry.filename)
-  if (isValidModelFile(localModelPath(entry), entry)) {
-    return getBuiltinStatuses().find((s) => s.id === id)!
-  }
-
-  // Cancel any in-flight download and wait so writers never interleave.
-  downloadAbort?.abort()
-  const previous = downloadGate
-  let releaseGate!: () => void
-  downloadGate = new Promise<void>((resolve) => {
-    releaseGate = resolve
-  })
-  await previous.catch(() => undefined)
-
-  const controller = new AbortController()
-  downloadAbort = controller
-  activeDownloadId = id
-  downloadErrorById.delete(id)
-  const partial = `${target}.partial.${process.pid}.${Date.now()}`
-
-  try {
-    // Remove incomplete / corrupt installs before downloading again
-    if (existsSync(target)) {
-      logWarn('Removing invalid builtin model file before re-download', {
-        id,
-        size: statSync(target).size,
-        expected: entry.approxBytes
-      })
-      unlinkQuiet(target)
-      unlinkQuiet(verifiedSidecarPath(target))
-    }
-
-    let res
-    try {
-      res = await downloadFetch(entry.downloadUrl, { signal: controller.signal })
-    } catch (err) {
-      // Already formatted by downloadFetch / formatDownloadNetworkError
-      if (err instanceof Error && /Could not reach|offline/i.test(err.message)) throw err
-      throw formatDownloadNetworkError(err, entry.downloadUrl)
-    }
-    if (!res.ok || !res.body) {
-      throw new Error(
-        `Download failed: HTTP ${res.status} from Hugging Face (${res.via}). ` +
-          `Retry, or open the model URL in a browser to confirm huggingface.co is reachable.`
-      )
-    }
-
-    const contentType = (res.headers.get('content-type') || '').toLowerCase()
-    if (contentType.includes('text/html')) {
-      throw new Error(
-        'Download failed: received HTML instead of a model file (blocked, login wall, or bad URL).'
-      )
-    }
-
-    const resolved = resolveDownloadTotal(res.headers, entry.approxBytes)
-    let total = resolved.total
-    let downloaded = 0
-    progressById.set(id, { downloaded, total, phase: 'downloading' })
-    const emitProgress = createThrottledProgress(() => {
-      if (!onProgress) return
-      const status = getBuiltinStatuses().find((s) => s.id === id)
-      if (status) onProgress(status)
-    })
-    emitProgress.flush()
-    logInfo('Builtin model download streaming', {
-      id,
-      via: res.via,
-      total,
-      totalSource: resolved.source,
-      urlHost: (() => {
-        try {
-          return new URL(entry.downloadUrl).host
-        } catch {
-          return 'unknown'
-        }
-      })()
-    })
-
-    const hasher = createHash('sha256')
-    const nodeStream = bodyToNodeStream(res.body)
-    const clearIdle = attachIdleTimeout(nodeStream, DOWNLOAD_IDLE_TIMEOUT_MS, (err) => {
-      controller.abort()
-      logWarn('Builtin model download idle timeout', { id, error: err.message })
-    })
-    const hashing = new Transform({
-      transform(chunk: Buffer, _enc, cb) {
-        hasher.update(chunk)
-        downloaded += chunk.length
-        if (total > 0 && downloaded > total) total = downloaded
-        progressById.set(id, { downloaded, total, phase: 'downloading' })
-        emitProgress.ping()
-        cb(null, chunk)
-      }
-    })
-
-    try {
-      await pipeline(nodeStream, hashing, createWriteStream(partial))
-    } finally {
-      clearIdle()
-    }
-
-    // Bytes finished — bump total to actual size so the bar leaves ~90% when approx was high.
-    total = Math.max(total, downloaded)
-    progressById.set(id, { downloaded, total, phase: 'verifying' })
-    emitProgress.flush()
-
-    const minExpected = Math.floor(entry.approxBytes * 0.85)
-    if (entry.approxBytes > 0 && downloaded < minExpected) {
-      unlinkQuiet(partial)
-      throw new Error(
-        `Download incomplete (${formatApproxSize(downloaded)} of ~${formatApproxSize(entry.approxBytes)}). Try again.`
-      )
-    }
-
-    const digest = hasher.digest('hex')
-    if (entry.sha256 && digest !== entry.sha256.toLowerCase()) {
-      unlinkQuiet(partial)
-      throw new Error(
-        `Download checksum mismatch for ${entry.displayName}. The file was corrupted in transit — try downloading again.`
-      )
-    }
-
-    if (!ggufMetadataLooksSane(partial)) {
-      unlinkQuiet(partial)
-      throw new Error(
-        `Download failed: ${entry.displayName} is not a valid GGUF model (corrupt metadata). Try again.`
-      )
-    }
-
-    progressById.set(id, { downloaded, total, phase: 'finalizing' })
-    emitProgress.flush()
-    await publishDownloadedFile(partial, target)
-    writeVerifiedSidecar(target, digest)
-    progressById.set(id, { downloaded, total: downloaded, phase: 'finalizing' })
-    emitProgress.flush()
-    // Don't block the Settings UI on GPU runtime teardown.
-    void disposeRuntime().catch((err) => {
-      logWarn('disposeRuntime after builtin download failed', {
-        id,
-        error: err instanceof Error ? err.message : String(err)
-      })
-    })
-    logInfo('Builtin model download complete', { id, bytes: downloaded, sha256: digest })
-    downloadErrorById.delete(id)
-    const done = getBuiltinStatuses().find((s) => s.id === id)!
-    if (onProgress) onProgress({ ...done, downloading: false, downloadPhase: null, progress: 1 })
-    return done
-  } catch (err) {
-    unlinkQuiet(partial)
-    const message = err instanceof Error ? err.message : String(err)
-    if (!/abort/i.test(message)) {
-      downloadErrorById.set(
-        id,
-        `${message} Tip: Retry, check VPN/firewall, or open the Hugging Face URL in a browser.`
-      )
-    }
-    throw err
-  } finally {
-    if (downloadAbort === controller) downloadAbort = null
-    if (activeDownloadId === id) activeDownloadId = null
-    releaseGate()
-  }
-}
-
-export function cancelBuiltinDownload(): void {
-  downloadAbort?.abort()
-}
 
 async function loadLlamaModule(): Promise<LlamaModule> {
   return import('node-llama-cpp')
@@ -876,10 +498,7 @@ export async function disposeRuntime(): Promise<void> {
 export async function prepareNativeModelWindow(ref: string, signal?: AbortSignal): Promise<void> {
   signal?.throwIfAborted()
   if (nativeContextWindow(ref, 0) > 0) return
-  if (isBuiltinRef(ref)) {
-    const entry = findBuiltinEntry(ref)
-    if (entry) await discoverNativeContextWindow(ref, localModelPath(entry), signal)
-  } else if (ref.startsWith('local:')) {
+  if (ref.startsWith('local:')) {
     const { findLocalEntry, localModelFilePath } = await import('./local-model')
     signal?.throwIfAborted()
     const entry = findLocalEntry(ref)
@@ -976,6 +595,7 @@ async function ensureRuntimeInProcess(
         modelPath,
         plan,
         gpu: llama.gpu !== false,
+        offloadMmap: await fullOffloadMmap(llama),
         allowCpuSpill: getResolvedSettings(appState.currentWorkspace).models.allowCpuSpill !== false
       })
       logPlacement(modelPath, placed.placement)
@@ -1226,6 +846,7 @@ async function* streamBuiltinChatInProcess(options: {
   path: string
   jsonSchema?: Record<string, unknown>
   sessionKey?: string
+  infill?: { prefix: string; suffix: string }
   maxOutputTokens?: number
   /** Exact request settings, including Eris-Dev overrides; not the global profile. */
   contextWindow?: number
@@ -1459,6 +1080,7 @@ async function* streamBuiltinChatViaWorker(options: {
   path: string
   jsonSchema?: Record<string, unknown>
   sessionKey?: string
+  infill?: { prefix: string; suffix: string }
   maxOutputTokens?: number
   /** Exact request settings, including Eris-Dev overrides; not the global profile. */
   contextWindow?: number
@@ -1588,6 +1210,7 @@ async function* streamBuiltinChatViaWorker(options: {
       postToWorker({
         type: 'chat',
         id,
+        infill: options.infill,
         messages: options.messages,
         temperature: options.temperature,
         maxTokens: options.maxOutputTokens ?? REPLY_MAX_TOKENS,
@@ -1728,17 +1351,6 @@ export function warmLocalInference(
             path = localModelFilePath(local)
           }
         }
-      } else if (preferred.startsWith('builtin:') && resolveExactBuiltinRef(preferred)) {
-        entry = findBuiltinEntry(preferred)
-        if (entry) path = localModelPath(entry)
-      }
-
-      if ((!entry || !path) && !requestedModel) {
-        const ready = getBuiltinStatuses().find((b) => b.ready)
-        if (ready) {
-          entry = findBuiltinEntry(ready.id)
-          if (entry) path = localModelPath(entry)
-        }
       }
 
       if (!entry || !path) {
@@ -1819,6 +1431,7 @@ export async function* streamBuiltinChat(options: {
    * Pass the same key for the whole chat run; call releaseLocalChatSession when done.
    */
   sessionKey?: string
+  infill?: { prefix: string; suffix: string }
   /** Called once with how generation ended (stop reason, limits, prompt size). */
   maxOutputTokens?: number
   /** Exact request settings, including Eris-Dev overrides; not the global profile. */
@@ -1849,18 +1462,7 @@ export async function* streamBuiltinChat(options: {
       )
     }
   } else {
-    entry = findBuiltinEntry(options.modelRef) ?? getComposerManifest()
-    path = localModelPath(entry)
-    if (!existsSync(path)) {
-      throw new Error(
-        `${entry.displayName} is not installed yet. Open Settings → Models and download it (~${formatApproxSize(entry.approxBytes)}).`
-      )
-    }
-    if (!isValidModelFile(path, entry)) {
-      throw new Error(
-        `${entry.displayName} file looks incomplete or corrupted. Open Settings → Models and download it again.`
-      )
-    }
+    throw new Error('Select a downloaded local model in Settings → Models.')
   }
 
   const lease = await acquireInferenceLease({
@@ -1868,7 +1470,7 @@ export async function* streamBuiltinChat(options: {
     owner: entry.ref,
     ...(await textLease(entry, path)),
     exclusiveGpu: true,
-    priority: 20,
+    priority: options.infill ? 10 : 20,
     onWait: AsyncResource.bind(state => reportChatActivity('loading', { source: 'transport', model: entry.ref,
       reason: `${state.reason} (${Math.round(state.waitMs / 1000)}s)` })),
     signal: options.signal

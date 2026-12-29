@@ -1,3 +1,4 @@
+import { isLegacyModelRef } from '@/shared/legacy-model-ref'
 import { isAutomaticModelSelection } from '@/shared/model-execution'
 import { isErisCloudModelRef } from '@/shared/eris-cloud'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -49,7 +50,7 @@ export function useModels(settings: AppSettings | null) {
       const s = resolved ?? settings
       setSelectedModel((prev) => {
         const desired = prev || s?.models.defaultModel || 'auto'
-        if (desired.startsWith('builtin:')) return 'auto-local'
+        if (isLegacyModelRef(desired)) return 'auto-local'
         if (isErisCloudModelRef(desired) && !ready.some((model) => model.name === desired && model.ready))
           return 'auto-local'
         if (isAutomaticModelSelection(desired)) return desired

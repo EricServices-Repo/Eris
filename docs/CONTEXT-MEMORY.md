@@ -116,6 +116,14 @@ Project facts belong to the registered workspace and may be used across its chat
 
 The store keeps up to 32 active and 200 ended facts. It prunes older ended records on save. If the file is unreadable, the inspector shows its location and preserves it for recovery. A failed write preserves the previous file.
 
+Deleting the source chat or unpinning a note leaves its approved copy intact.
+Revoking a fact cannot recall a request already sent to a provider.
+
+For a read error, close Eris and move the file named by the inspector outside the
+profile. Restore a known good backup or let the next promotion start a fresh store.
+To erase the entire workspace fact history, remove only that workspace's file with
+Eris closed. For a disk-full error, free space and retry. Confirm changes in the inspector.
+
 ## Handoffs and results
 
 Neither inline nor background child automatically gets the parent `MemoryPrompt`. Both get required inherited task constraints and an optional briefing through the unified handoff message shape. Constraints admit at most 12 × 300 characters including inherited constraints; required task overflow blocks before inference. Optional summary/source lists can still be omitted. A full child-source envelope and source-backed return receipts remain open work.

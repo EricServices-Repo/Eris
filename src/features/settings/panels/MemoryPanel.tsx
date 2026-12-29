@@ -315,6 +315,12 @@ export function MemoryPanel({
               {memoryBytes(usage.cache.pinnedBytes)}. The effective budget may shrink under system
               memory pressure.
             </p>
+            {usage.memoryProcess && (
+              <p className="memory-detail">
+                Last context process sample · RSS {memoryBytes(usage.memoryProcess.rss)} ·
+                Indexed data {memoryBytes(usage.memoryProcess.owned)} within the reservation
+              </p>
+            )}
             {samples.length > 0 && (
               <div className="memory-trend" aria-label="Recent cache allocation history">
                 <h4>Recent RAM history</h4>

@@ -1,3 +1,4 @@
+import { legacyModelNames } from '../services/legacy-model-files'
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import { appState } from '../app-state'
@@ -90,19 +91,17 @@ const schemas: Record<string, z.ZodType> = {
   'models:warmLocal': z.tuple([z.string().max(512).optional()]),
   // Settings → Models → Local inference queue (read-only governor snapshot).
   'models:admission': empty,
-  'models:builtinStatus': empty,
+  'models:legacyFiles': empty,
+  'models:importLegacy': z.tuple([z.enum(legacyModelNames)]),
+  'models:trashLegacy': z.tuple([z.enum(legacyModelNames)]),
   'models:localStatus': empty,
   'models:gpuStatus': empty,
   'models:hfBrowseUrl': empty,
   'models:reloadLlamaGpu': empty,
-  'models:downloadBuiltin': z.tuple([id]),
-  'models:deleteBuiltin': z.tuple([id]),
-  'models:verifyBuiltin': z.tuple([id]),
   'models:downloadLocal': z.tuple([id]),
   'models:deleteLocal': z.tuple([id]),
   'models:downloadLocalFromHf': z.tuple([z.string().min(1).max(2048)]),
   'models:searchHfGguf': z.tuple([z.string().max(512)]),
-  'models:cancelDownload': empty,
   'models:cancelLocalDownload': empty
 }
 /** True when a privileged channel has an argument schema; one without is always rejected. */
@@ -188,19 +187,10 @@ export function withPrivilegedRegistration(register: () => void): void {
           trusted(event)
           if (!current()) throw new Error('Workspace changed while waiting for mutation')
         }
-        if (channel === 'models:cancelDownload' || channel === 'models:cancelLocalDownload') {
-          const keys = channel === 'models:cancelDownload' ? ['builtin', 'local'] : ['local']
-          if (!keys.some((key) => downloadOwners.get(key) === event.sender.id))
-            throw new Error('No download owned by this window')
-          if (
-            keys.some(
-              (key) => downloadOwners.has(key) && downloadOwners.get(key) !== event.sender.id
-            )
-          )
-            throw new Error('Download belongs to another window')
-        }
+        if (channel === 'models:cancelLocalDownload' && downloadOwners.get('local') !== event.sender.id)
+          throw new Error('No download owned by this window')
         if (/^models:download/.test(channel)) {
-          const key = channel === 'models:downloadBuiltin' ? 'builtin' : 'local'
+          const key = 'local'
           if (downloadOwners.has(key)) throw new Error('A download is already running')
           downloadOwners.set(key, event.sender.id)
           owned = key

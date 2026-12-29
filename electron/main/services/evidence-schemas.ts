@@ -125,6 +125,7 @@ const task = z
         offeredRecommendations: z.array(recommendation).max(100),
         changedFiles: z.array(path).max(4096),
         answerDigest: z.string(),
+        fileReceipt: z.object({ version: z.literal(1), digest: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional(),
         requirements: z.array(z.object({
           id: z.string().max(512), text,
           state: z.enum(['satisfied', 'partial', 'blocked', 'not-attempted']),

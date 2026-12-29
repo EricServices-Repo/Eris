@@ -284,3 +284,31 @@ describe('release asset contract', () => {
     expect(() => verifyReleaseAssets(win, 'win', '')).toThrow('Invalid release version')
   })
 })
+
+describe('production signing policy', () => {
+  const { checkWindows, checkMac } = createRequire(import.meta.url)('../scripts/verify-distributable.cjs')
+  it('requires a trusted timestamped signature from the pinned Windows signer', () => {
+    const thumbprint = 'A'.repeat(40)
+    const valid = { status: 'Valid', timestamp: true, thumbprint }
+    expect(() => checkWindows(valid, thumbprint)).not.toThrow()
+    for (const change of [{ timestamp: false }, { status: 'NotSigned' }, { thumbprint: 'B'.repeat(40) }])
+      expect(() => checkWindows({ ...valid, ...change }, thumbprint)).toThrow()
+    expect(() => checkWindows(valid, '')).toThrow()
+  })
+  it('requires the configured Apple team, Developer ID, timestamp and hardened entitlements', () => {
+    const team = 'AB12345678'
+    const detail = [
+      'Authority=Developer ID Application: Example',
+      'TeamIdentifier=' + team,
+      'Timestamp=Nov 1, 2026',
+      'CodeDirectory flags=0x10000(runtime)'
+    ]
+    const required = { 'com.apple.security.cs.allow-jit': true }
+    const check = (lines: string[], rights: object) =>
+      checkMac(lines.join('\n'), team, rights, required)
+    expect(() => check(detail, required)).not.toThrow()
+    for (const line of detail) expect(() => check(detail.filter(l => l !== line), required)).toThrow()
+    expect(() => check(detail, {})).toThrow()
+    expect(() => check(detail, { ...required, 'com.apple.security.get-task-allow': true })).toThrow()
+  })
+})

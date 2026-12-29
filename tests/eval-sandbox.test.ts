@@ -92,7 +92,7 @@ describe('eval path containment', () => {
     const dest = mkdtempSync(join(tmpdir(), 'eris-eval-link-'))
     const outside = mkdtempSync(join(tmpdir(), 'eris-eval-outside-'))
     writeFileSync(join(outside, 'secret.txt'), 'secret')
-    symlinkSync(outside, join(dest, 'link'))
+    symlinkSync(outside, join(dest, 'link'), process.platform === 'win32' ? 'junction' : 'dir')
     expect(() => resolveSandboxPath(dest, 'link/secret.txt')).toThrow(/symlink escapes/)
     expect(() => resolveSandboxPath(dest, 'link/new.txt')).toThrow(/symlink escapes/)
     expect(() => materializeEvalTask(task({ files: { 'link/new.txt': 'x' } }), dest)).toThrow()
@@ -321,6 +321,24 @@ it('checks an actual JSON state transition and refuses a pre-satisfied or missin
     mkdirSync(join(root, 'other'))
     writeFileSync(join(root, 'other', path), '{"state":"confirmed"}')
     expect(evaluate({ [path]: '{"state":"pending"}' }).ok).toBe(false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('grades reachable routes independent of prose, route order and intermediate steps', () => {
+  const root = mkdtempSync(join(tmpdir(), 'eris-route-map-'))
+  const check = EvalCheckSchema.parse({ type: 'route_reachability', path: 'routes.json',
+    start: '/', destinations: ['/search', '/confirm'] })
+  const grade = (graph: object) => {
+    writeFileSync(join(root, 'routes.json'), JSON.stringify(graph))
+    return evaluateChecks(root, [check], { answer: 'DONE', snapshot: {}, files: {} })[0]!
+  }
+  try {
+    expect(grade({ '/': ['/search'], '/search': ['/'], '/confirm': [] }).detail).toContain('/confirm')
+    expect(grade({ '/': ['/search', '/confirm'], '/search': [] }).ok).toBe(false)
+    expect(grade({ '/': ['/confirm', '/search'], '/search': [], '/confirm': [] }).ok).toBe(true)
+    expect(grade({ '/': ['/search'], '/search': ['/confirm'], '/confirm': ['/'] }).ok).toBe(true)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

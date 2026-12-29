@@ -34,6 +34,9 @@ it('reports a completed test suite as passed', async () => {
 it.each([
   ['No test files found, exiting with code 0', 0, 'skipped'],
   ['Tests  4 passed | 1 skipped (5)', 5, 'passed'],
+  ['Tests  2 skipped | 1 todo (3)', 0, 'skipped'],
+  ['Tests: 1 pending, 2 todo, 3 total', 0, 'skipped'],
+  ['Tests: 1 skipped, 1 passed, 2 total', 2, 'passed'],
   ['Tests  2 skipped (2)', 0, 'skipped'],
   ['TAP version 13\n1..0\n# tests 0', 0, 'skipped'],
   ['# tests 3\n# pass 0\n# fail 0\n# skipped 2\n# todo 1', 0, 'skipped'],
@@ -45,6 +48,7 @@ it.each([
     run.mockResolvedValue({ ok: true, timedOut: false, code: 0, stdout, stderr: '' })
     const result = await runVerify(project, undefined, { allowInstall: false })
     expect(result.check).toMatchObject({ kind: 'test', status, testCount, requirementIds: [] })
+    if (status === 'skipped') expect(result.detail).not.toContain('Verify passed:')
   } finally {
     rmSync(project, { recursive: true, force: true })
   }
@@ -76,4 +80,11 @@ it('preserves a real process failure even when its output mentions an empty suit
   const result = await runVerify(root, undefined, { allowInstall: false })
   expect(result.check).toMatchObject({ kind: 'test', status: 'failed', requirementIds: [] })
   expect(result.skipped).toBeUndefined()
+})
+
+it('preserves an exit-one configuration error alongside a no-tests line', async () => {
+  run.mockResolvedValue({ ok: false, timedOut: false, code: 1,
+    stdout: 'No tests found, exiting with code 1', stderr: 'Invalid configuration' })
+  const result = await runVerify(root, undefined, { allowInstall: false })
+  expect(result.check?.status).toBe('failed')
 })

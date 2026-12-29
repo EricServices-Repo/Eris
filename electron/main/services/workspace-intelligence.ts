@@ -1,3 +1,7 @@
+import { scoreDocuments } from './cpu-search'
+import { semanticCode } from './semantic-code'
+import { bestRank } from './code-chunker'
+import { ensureCodeIndexAsync } from './code-index'
 import { findSymbols, relatedFiles } from './code-index'
 import { type RetrieveResult, retrieveContextAsync } from './workspace-search'
 import { shouldSkipWorkspacePath } from './workspace-ignore'
@@ -21,7 +25,8 @@ function querySymbols(query: string): string[] {
 export async function inspectWorkspace(
   workspacePath: string,
   query: string,
-  maxFiles = 8
+  maxFiles = 8,
+  options?: { cpu: boolean; signal?: AbortSignal }
 ): Promise<WorkspaceIntelligenceResult> {
   const symbols = querySymbols(query)
   const [retrieval, symbolResults] = await Promise.all([
@@ -33,7 +38,7 @@ export async function inspectWorkspace(
     .filter((hit) => !shouldSkipWorkspacePath(workspacePath, hit.path))
   const seedPath = retrieval.paths[0] || symbolHits[0]?.path
   const related = seedPath ? await relatedFiles(workspacePath, seedPath, 6).catch(() => null) : null
-  const paths = [
+  const lexical = [
     ...new Set([
       ...retrieval.paths,
       ...symbolHits.map((hit) => hit.path),
@@ -42,8 +47,17 @@ export async function inspectWorkspace(
   ]
     .filter((path) => !shouldSkipWorkspacePath(workspacePath, path))
     .slice(0, maxFiles)
+  const index = options?.cpu ? await ensureCodeIndexAsync(workspacePath).catch(() => null) : null
+  const learned = index ? await semanticCode(workspacePath,
+    [...new Set([...lexical, ...index.files])], query, scoreDocuments, options?.signal) : []
+  const paths = bestRank(lexical, learned.map((chunk) => chunk.path), maxFiles)
+  const semantic = learned.length ? '[Local BGE CPU matches, no remote transfer]\n' +
+    learned.filter((chunk) => paths.includes(chunk.path)).map((chunk) =>
+      '### ' + chunk.path + ':' + chunk.startLine + '-' + chunk.endLine + '\n' + chunk.text
+    ).join('\n') + '\n\n' : ''
   const reasons = paths.map((path) => {
     const signals: string[] = []
+    if (learned.some((chunk) => chunk.path === path)) signals.push('BGE CPU chunk match')
     if (retrieval.paths.includes(path)) signals.push('content and path relevance')
     if (symbolHits.some((hit) => hit.path === path)) signals.push('symbol match')
     if (related?.paths.includes(path)) signals.push(`related to ${seedPath}`)
@@ -58,7 +72,7 @@ export async function inspectWorkspace(
   return {
     provenance: retrieval.provenance,
     ok: retrieval.ok,
-    detail: `${retrieval.detail}${extra}`,
+    detail: `${semantic}${retrieval.detail}${extra}`,
     paths,
     reasons
   }

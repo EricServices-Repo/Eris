@@ -70,7 +70,7 @@ function looksLikeMissingLocalBin(output: string): boolean {
 }
 
 function looksLikeNoTestsFound(output: string): boolean {
-  return /^No tests found(?:, exiting with code [01])?\s*$/im.test(output)
+  return /^No tests found(?:, exiting with code [01])?\s*$/i.test(output.trim())
 }
 
 function verifyCommandKind(command: string): ProjectCheckEvidence['kind'] {
@@ -83,7 +83,7 @@ function emptyTestRun(command: string, output: string, code: number | null, time
   if (timedOut || verifyCommandKind(command) !== 'test') return false
   if (code === 0) return looksLikeNoTestsFound(output)
   // Jest may exit 1 for an empty suite. Preserve other process failures.
-  return code === 1 && /^No tests found, exiting with code 1\s*$/im.test(output)
+  return code === 1 && /^No tests found, exiting with code 1\s*$/i.test(output.trim())
 }
 
 /** Tests import @testing-library/* but packages were never added to package.json. */
@@ -450,7 +450,9 @@ export async function runVerify(
     /^\s*Tests\s+[^\n]*\((\d+)\)\s*$/m.exec(output) : null
   const testCount = countMatch ? Number(countMatch[1]) : undefined
   const emptyOutput = /^(?:No (?:test files|tests) found(?:, exiting with code 0)?|TAP version \d+\n1\.\.0)\s*$/mi.test(output)
-  const onlySkipped = /^\s*Tests[:\s]+\s*\d+ skipped(?:,\s*\d+ total|\s*\(\d+\))\s*$/mi.test(output)
+  // Jest and Vitest may combine pending, skipped and todo counts. A mixed
+  // suite with even one pass must keep its project-level result.
+  const onlySkipped = /^\s*Tests[:\s]+\d+ (?:skipped|todo|pending)(?:\s*[,|]\s*\d+ (?:skipped|todo|pending))*(?:,\s*\d+ total|\s*\(\d+\))\s*$/mi.test(output)
   const nodeNoExecutedTests = kind === 'test' && testCount !== undefined &&
     /^[#ℹ] pass 0\s*$/m.test(output) && /^[#ℹ] fail 0\s*$/m.test(output) &&
     Number(/^[#ℹ] skipped (\d+)\s*$/m.exec(output)?.[1] ?? 0) +
@@ -468,7 +470,11 @@ export async function runVerify(
   }
   return {
     ...result,
-    ...(empty ? { skipped: true, skipReason: 'no-tests' as const } : {}),
+    ...(empty ? {
+      skipped: true,
+      skipReason: 'no-tests' as const,
+      detail: result.detail.replace('Verify passed:', 'Verify skipped (zero tests executed):')
+    } : {}),
     check
   }
 }

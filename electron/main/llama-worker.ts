@@ -1,3 +1,4 @@
+import { infillStops } from '../../src/shared/inline-completion'
 /**
  * Electron utilityProcess entry — runs node-llama-cpp off the UI/main thread.
  * All load/chat work is serialized. Job sessions keep KV warm across agent steps.
@@ -6,7 +7,7 @@
 import { createAbortLedger } from './services/llama-abort-ledger'
 import { thoughtSegmentOptions } from './services/reasoning-split'
 import type { ReasoningLevel } from '../../src/shared/settings-schema'
-import { allocationFacts, createContextWithVramFallback, placeModel } from './services/vram-fit'
+import { allocationFacts, createContextWithVramFallback, fullOffloadMmap, placeModel } from './services/vram-fit'
 import {
   messagesToLlamaHistory,
   nativeStopReason,
@@ -31,6 +32,7 @@ type Incoming =
     }
   | {
       type: 'chat'
+      infill?: { prefix: string; suffix: string }
       id: string
       messages: ChatMessage[]
       temperature: number
@@ -219,6 +221,7 @@ async function handleLoad(
       modelPath: path,
       plan: { min: contextMin, target: contextMax },
       gpu: llama.gpu !== false,
+      offloadMmap: await fullOffloadMmap(llama),
       allowCpuSpill
     })
     model = placed.model
@@ -317,6 +320,7 @@ async function promptWithStopReason(session: any, text: string, opts: any): Prom
 /** One-shot: the same structured history as a session turn, sequence disposed after. */
 async function runPromptOneshot(options: {
   messages: ChatMessage[]
+  infill?: { prefix: string; suffix: string }
   temperature: number
   maxTokens: number
   signal: AbortSignal
@@ -332,10 +336,43 @@ async function runPromptOneshot(options: {
   try {
     if (!context) await ensureContext()
     if (typeof context.sequencesLeft === 'number' && context.sequencesLeft < 1) {
+      // An inline request must never evict an active agent's sequence.
+      if (options.infill) return {
+        reason: 'cancelled', maxOutputTokens: 0, promptTokens: 0,
+        contextTokens: loadedContextSize, outputTokenSource: 'unavailable'
+      }
       await disposeContextOnly()
       await ensureContext()
     }
     sequence = context.getSequence()
+    if (options.infill) {
+      const completion = new llamaCpp.LlamaCompletion({ contextSequence: sequence, autoDisposeSequence: false })
+      try {
+        if (completion.infillSupported) {
+          const { prefix, suffix } = options.infill
+          const maxTokens = Math.min(96, options.maxTokens)
+          const started = performance.now()
+          let firstTextMs: number | undefined
+          let outputTokens = 0
+          const text = await completion.generateInfillCompletion(prefix, suffix, {
+            signal: options.signal, temperature: options.temperature, maxTokens,
+            customStopTriggers: infillStops(suffix),
+            onToken(tokens) { outputTokens += tokens.length },
+            onTextChunk(chunk) {
+              if (chunk) firstTextMs ??= Math.round(performance.now() - started)
+              options.onChunk(chunk)
+            }
+          })
+          if (text && firstTextMs === undefined) options.onChunk(text)
+          return {
+            reason: outputTokens >= maxTokens ? 'output-limit' : 'eos',
+            maxOutputTokens: maxTokens, outputTokens, outputTokenSource: 'measured', firstTextMs,
+            promptTokens: model.tokenize(prefix).length + model.tokenize(suffix).length + 3,
+            contextTokens: loadedContextSize
+          }
+        }
+      } finally { completion.dispose({ disposeSequence: false }) }
+    }
     const session = new LlamaChatSession({ contextSequence: sequence })
     // Budgeting happened once, upstream; no independent character slicing here.
     const { history, userMessage } = oneShotPrompt(options.messages)
@@ -455,6 +492,7 @@ async function runSessionTurn(options: {
 async function handleChat(msg: {
   id: string
   messages: ChatMessage[]
+  infill?: { prefix: string; suffix: string }
   temperature: number
   maxTokens: number
   jsonSchema?: Record<string, unknown>
@@ -476,6 +514,7 @@ async function handleChat(msg: {
     const run = () =>
       runPromptOneshot({
         messages: msg.messages,
+        infill: msg.infill,
         temperature: msg.temperature,
         maxTokens: msg.maxTokens,
         signal: ac.signal,

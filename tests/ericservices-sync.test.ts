@@ -45,6 +45,7 @@ function withExtras(base: AppSettings): AppSettings {
     },
     backgroundAgents: { maxParallel: 3, linkNodeModules: false },
     intelligence: {
+      cpuSemanticSearch: false,
       remoteEmbeddingPolicy: 'workspace-content',
       embeddingProvider: 'connection',
       embeddingModel: 'nomic-embed-text',

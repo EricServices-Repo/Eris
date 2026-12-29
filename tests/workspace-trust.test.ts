@@ -81,7 +81,7 @@ describe('per-workspace allowed commands', () => {
     const a = newWorkspace()
     const b = newWorkspace()
     const link = join(mkdtempSync(join(tmpdir(), 'eris-link-')), 'a-link')
-    symlinkSync(a, link)
+    symlinkSync(a, link, process.platform === 'win32' ? 'junction' : 'dir')
 
     addWorkspaceAllowedCommand(a, 'make deploy')
     expect(workspaceAllowedCommands(a)).toEqual(['make deploy'])

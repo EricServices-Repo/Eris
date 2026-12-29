@@ -1,3 +1,4 @@
+import { sealContextText } from '../electron/main/services/context-text'
 import { describe, expect, it } from 'vitest'
 import { measureMemoryBaseline } from '../checks/memory-process-baseline'
 
@@ -46,4 +47,16 @@ describe('RAM tier baseline in the current process (#228)', () => {
     expect(fullTierRecall[0]!.reason).toMatch(/scratch space was not admitted/)
     expect(fullTierRecall[1]!.facts).toBeGreaterThan(0)
   }, 60_000)
+})
+
+it('stores immutable long message text losslessly across Unicode and split surrogate boundaries', () => {
+  for (const content of ['日本語🦋'.repeat(200), 'x'.repeat(1024) + '\ud83d', '\udc00' + 'b'.repeat(2048)]) {
+    const message = { role: 'user' as const, id: 'id', content, createdAt: 1 }
+    const sealed = sealContextText(message)
+    message.content = 'later edit'
+    expect(sealed.content).toBe(content)
+    expect(structuredClone(sealed).content).toBe(content)
+    expect(Reflect.set(sealed, 'content', 'modified')).toBe(false)
+    expect(sealed.content).toBe(content)
+  }
 })

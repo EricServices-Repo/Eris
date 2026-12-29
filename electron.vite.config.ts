@@ -28,6 +28,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve('electron/main/index.ts'),
+          'embedding-worker': resolve('electron/main/embedding-worker.ts'),
           'llama-worker': resolve('electron/main/llama-worker.ts'),
           'workspace-worker': resolve('electron/main/workspace-worker.ts')
         }

@@ -115,34 +115,16 @@ export function getEffectiveWorkspaceSettings(workspacePath: string | null): Set
 
 function sanitizeLegacyModels(raw: Record<string, unknown>): Record<string, unknown> {
   const models = { ...(raw.models as Record<string, unknown> | undefined) }
-  // Drop pre-builtin Ollama-centric keys; connections + builtin Composer replace them.
+  // Drop pre-builtin Ollama-centric keys; provider connections replace them.
   delete models.provider
   delete models.ollama
-  if (!models.connections) {
-    models.connections = [
-      {
-        id: 'builtin',
-        name: 'Built-in Composer',
-        type: 'builtin',
-        provider: 'builtin',
-        enabled: true,
-        baseUrl: '',
-        apiKeyRef: '',
-        models: ['builtin:composer-lite', 'builtin:composer']
-      }
-    ]
-  } else if (Array.isArray(models.connections)) {
+  if (!Array.isArray(models.connections)) models.connections = []
+  else {
     models.connections = (models.connections as Array<Record<string, unknown>>).map((c) => {
       // Legacy / synced profiles sometimes stored provider presets as `type`
       // (e.g. "openai", "ollama"). Canonical types are only builtin | openai-compatible.
       const rawType = typeof c.type === 'string' ? c.type : ''
-      if (rawType === 'builtin') {
-        const list = Array.isArray(c.models) ? [...(c.models as string[])] : []
-        for (const ref of ['builtin:composer-lite', 'builtin:composer']) {
-          if (!list.includes(ref)) list.push(ref)
-        }
-        return { ...c, type: 'builtin', provider: 'builtin', models: list }
-      }
+      if (rawType === 'builtin') return c
       const provider =
         typeof c.provider === 'string' && c.provider
           ? c.provider

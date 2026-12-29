@@ -61,7 +61,7 @@ export function hasAutoModelInventory(settings: AppSettings, policy: ExecutionPo
   return settings.models.connections.some((connection) =>
     connection.enabled && connection.type === 'openai-compatible' && connection.baseUrl.trim() &&
     (!connection.apiKeyRef || secretPresent(connection.apiKeyRef)) &&
-    connection.models.some((name) => name.trim() && !/^(?:local:|builtin:)/.test(name) &&
+    connection.models.some((name) => name.trim() && !isNativeGgufRef(name) &&
       (policy !== 'auto-local' || executionLocal(settings, connectionModelRef(connection, name))))
   )
 }
@@ -167,7 +167,7 @@ export async function chooseExecutionModel(
     // ready, so Auto must not prefer it over a ready worker (#305 MO-03).
     const keyMissing = Boolean(c.apiKeyRef.trim()) && !secretPresent(c.apiKeyRef)
     const baseMissing = !c.baseUrl.trim()
-    for (const id of c.models.filter((m) => m.trim() && !/^(local:|builtin:)/.test(m))) {
+    for (const id of c.models.filter((m) => m.trim() && !isNativeGgufRef(m))) {
       const model = connectionModelRef(c, id)
       add(
         model,

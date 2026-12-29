@@ -9,7 +9,7 @@ export type ContextDerivationStatus = {
 import { z } from 'zod'
 import { RECALL_MAX_TOKENS } from './context-allocation'
 import type { ContextDestinationLabel } from './model-destination'
-export const CONTEXT_MEMORY_MAX_MIB = 1024
+export const CONTEXT_MEMORY_MAX_MIB = 2048
 export const CONTEXT_THREAD_MAX_MIB = 256
 export const ContextMemorySettingsSchema = z.object({
   enabled: z.boolean().default(true),

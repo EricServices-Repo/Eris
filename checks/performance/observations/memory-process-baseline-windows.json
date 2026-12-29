@@ -1,0 +1,171 @@
+{
+  "version": 2,
+  "install": "segments",
+  "fullTierRecall": [
+    {
+      "envelopeMiB": 128,
+      "ownedMiB": 128,
+      "facts": 0,
+      "reason": "Optional recall scratch space was not admitted; using recent canonical history."
+    },
+    {
+      "envelopeMiB": 159,
+      "ownedMiB": 128,
+      "facts": 128,
+      "reason": null
+    }
+  ],
+  "evidence": "measured-process",
+  "boundary": "ContextMemoryStore in the measuring process; synthetic corpus; no UI or IPC load",
+  "heapSizeLimitMiB": 4288,
+  "runtime": {
+    "node": "24.22.3",
+    "electron": null
+  },
+  "processType": "node",
+  "gcForcedBeforeSample": true,
+  "stopped": "the store admitted no more threads at this budget",
+  "steps": [
+    {
+      "targetMiB": 128,
+      "threads": 1,
+      "ledgerOwnedMiB": 128,
+      "heapUsedMiB": 182,
+      "heapGrowthMiB": 156,
+      "rssMiB": 412,
+      "rssGrowthMiB": 331,
+      "heapPerLedgerByte": 1.22,
+      "rssPerLedgerByte": 2.59,
+      "heapLimitShare": 0.04,
+      "fillMs": 1656,
+      "fillGc": {
+        "count": 35,
+        "totalMs": 120,
+        "maxMs": 13
+      },
+      "selectMs": {
+        "p50": 2.72,
+        "p95": 12.74,
+        "max": 12.74
+      },
+      "selectsWithNoFacts": 0,
+      "meanRetainedRowsPerSelect": 16427,
+      "selectGc": {
+        "count": 0,
+        "totalMs": 0,
+        "maxMs": 0
+      },
+      "selectMaxBlockMs": {
+        "p50": 1.63,
+        "p95": 6.85,
+        "max": 6.85
+      },
+      "installMs": {
+        "p50": 1354.84,
+        "p95": 1354.84,
+        "max": 1354.84
+      },
+      "installMaxBlockMs": {
+        "p50": 12.85,
+        "p95": 12.85,
+        "max": 12.85
+      }
+    },
+    {
+      "targetMiB": 512,
+      "threads": 4,
+      "ledgerOwnedMiB": 512,
+      "heapUsedMiB": 349,
+      "heapGrowthMiB": 322,
+      "rssMiB": 835,
+      "rssGrowthMiB": 754,
+      "heapPerLedgerByte": 0.63,
+      "rssPerLedgerByte": 1.47,
+      "heapLimitShare": 0.08,
+      "fillMs": 2143,
+      "fillGc": {
+        "count": 78,
+        "totalMs": 179,
+        "maxMs": 12
+      },
+      "selectMs": {
+        "p50": 1.34,
+        "p95": 4.81,
+        "max": 4.81
+      },
+      "selectsWithNoFacts": 0,
+      "meanRetainedRowsPerSelect": 16427,
+      "selectGc": {
+        "count": 1,
+        "totalMs": 2,
+        "maxMs": 2
+      },
+      "selectMaxBlockMs": {
+        "p50": 0.73,
+        "p95": 2.5,
+        "max": 2.5
+      },
+      "installMs": {
+        "p50": 501.76,
+        "p95": 638.03,
+        "max": 638.03
+      },
+      "installMaxBlockMs": {
+        "p50": 7.44,
+        "p95": 9.53,
+        "max": 9.53
+      }
+    },
+    {
+      "targetMiB": 2048,
+      "threads": 9,
+      "ledgerOwnedMiB": 896,
+      "heapUsedMiB": 495,
+      "heapGrowthMiB": 469,
+      "rssMiB": 1371,
+      "rssGrowthMiB": 1290,
+      "heapPerLedgerByte": 0.52,
+      "rssPerLedgerByte": 1.44,
+      "heapLimitShare": 0.12,
+      "fillMs": 3197,
+      "fillGc": {
+        "count": 130,
+        "totalMs": 281,
+        "maxMs": 17
+      },
+      "selectMs": {
+        "p50": 0.5,
+        "p95": 5.75,
+        "max": 5.75
+      },
+      "selectsWithNoFacts": 4,
+      "meanRetainedRowsPerSelect": 10951,
+      "selectGc": {
+        "count": 1,
+        "totalMs": 4,
+        "maxMs": 4
+      },
+      "selectMaxBlockMs": {
+        "p50": 0.17,
+        "p95": 2.75,
+        "max": 2.75
+      },
+      "installMs": {
+        "p50": 494.39,
+        "p95": 601.29,
+        "max": 601.29
+      },
+      "installMaxBlockMs": {
+        "p50": 4.35,
+        "p95": 20.48,
+        "max": 20.48
+      }
+    }
+  ],
+  "host": {
+    "platform": "win32",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i9-14900K",
+    "totalMemoryBytes": 68557799424
+  }
+}

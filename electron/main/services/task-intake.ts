@@ -1,3 +1,4 @@
+import { checkedMutationPath, fileIdentity } from './file-mutations'
 import { bindContextOrigin } from './context-origin'
 import { handoffConstraintProblem } from '../../../src/shared/agent-orchestration'
 import type { ResolvedReference } from './reference-binding'
@@ -53,6 +54,31 @@ const skip = new Set([
   '.git',
   '.eris'
 ])
+
+/** Hash only named patch targets. Fail closed for links, large sets or non-files. */
+export function fileReceipt(task: TaskContract) {
+  const { projectRoot, workspaceRoot } = task.scope
+  const targets = task.requested?.targetFiles
+  if (!projectRoot || !workspaceRoot || !task.authority.edit || task.recommendations.length ||
+      task.requested?.artifact !== 'patch' || !targets?.length || targets.length > 100) return
+  try {
+    const prefix = relative(workspaceRoot, projectRoot).replace(/\\/g, '/')
+    const hash = createHash('sha256')
+    let bytes = 0
+    for (const name of targets) {
+      const normalized = name.replace(/\\/g, '/')
+      const path = prefix && normalized.startsWith(prefix + '/') ? normalized.slice(prefix.length + 1) : normalized
+      const file = checkedMutationPath(projectRoot, path)
+      const info = lstatSync(file, { throwIfNoEntry: false })
+      bytes += info?.size ?? 0
+      if (bytes > 16 * 1024 * 1024 || (info && !info.isFile())) return
+      hash.update(JSON.stringify([name, fileIdentity(projectRoot, path)]))
+    }
+    return { version: 1 as const, digest: hash.digest('hex') }
+  } catch {
+    return
+  }
+}
 
 export const asksToResumeFileRequirements = (text: string) =>
   /^(?:please\s+)?(?:finish|complete|resume|continue(?:\s+with)?)\s+(?:the\s+)?(?:remaining|unfinished)\s+files[.!]?$/i.test(text.trim())
@@ -333,7 +359,7 @@ function htmlTargets(root: string, input: {
   return { paths: paths.sort(), reason: 'matching pages in project', truncated: scanned === 512 }
 }
 
-export function createTaskContract(input: {
+export type TaskInput = {
   referenceBinding?: ResolvedReference
   taskId?: string
   threadId?: string | null
@@ -346,7 +372,14 @@ export function createTaskContract(input: {
   resolution?: IntentResolution
   openFilePath?: string
   selectedEditTarget?: string
-}): TaskContract {
+}
+
+export function createTaskContract(input: TaskInput): TaskContract {
+  return compileTaskContract(captureTaskInput(input))
+}
+
+/** Resolve filesystem state once. Replay and live execution use the same value-only compiler. */
+export function captureTaskInput(input: TaskInput) {
   const root =
     input.workspacePath && existsSync(input.workspacePath)
       ? realpathSync(input.workspacePath)
@@ -395,6 +428,23 @@ export function createTaskContract(input: {
       ? boundProject
       : (inheritedRoot ??
         (target ? (matchedRoots.length === 1 ? matchedRoots[0]!.root : null) : root))
+  const prior = input.priorTask
+  const priorDigest = resumeFiles && prior?.scope.workspaceRoot === root &&
+    prior?.scope.projectRoot === selected && prior?.result?.fileReceipt && selected
+    ? fileReceipt(prior)?.digest : undefined
+  const pages = selected && input.plan.mode === 'agent' && input.plan.intent === 'edit' &&
+    implicitHtmlElement(input.text) ? htmlTargets(selected, input) : null
+  return {
+    input: structuredClone(input), root, target, selected, inheritedRoot, boundProject, registry,
+    ambiguous: matches.length > 1, resumeFiles, priorDigest, pages,
+    taskId: input.taskId ?? randomUUID(), projectStack: detectProjectStack(selected)
+  }
+}
+
+export function compileTaskContract(snapshot: ReturnType<typeof captureTaskInput>): TaskContract {
+  const { root, target, selected, inheritedRoot, boundProject, registry, ambiguous, resumeFiles,
+    priorDigest, pages, taskId, projectStack } = snapshot
+  const input = snapshot.input
   const priorAnswer = [...(input.history ?? [])]
     .reverse()
     .find((message) => message.role === 'assistant')
@@ -459,9 +509,11 @@ export function createTaskContract(input: {
     revision: 1, route: input.plan.routeTrace
   })
   const prior = input.priorTask
-  const remainingFiles = resumeFiles && prior?.result?.terminal === 'incomplete' &&
+  const remainingFiles = resumeFiles && prior?.result &&
+    ['incomplete', 'stopped'].includes(prior.result.terminal) &&
     prior.requested?.artifact === 'patch' && !prior.recommendations.length &&
-    prior.scope.workspaceRoot === root && prior.scope.projectRoot === selected && Boolean(selected)
+    prior.scope.workspaceRoot === root && prior.scope.projectRoot === selected && Boolean(selected) &&
+    prior.result.fileReceipt?.version === 1 && prior.result.fileReceipt.digest === priorDigest
     ? [...new Set((prior.result.requirements ?? []).flatMap((item) => item.remainingPaths))]
         .filter((path) => prior.requested?.targetFiles.includes(path))
     : []
@@ -473,7 +525,7 @@ export function createTaskContract(input: {
     : null
   const element = requestedIntent === 'edit' && input.plan.mode === 'agent' && !fileRequest &&
     !input.resolution?.targetFiles?.length ? implicitHtmlElement(input.text) : undefined
-  const pageTargets = element && selected ? htmlTargets(selected, input) : null
+  const pageTargets = element ? pages : null
   const chosenPage = pageTargets && (input.selectedEditTarget
     ? pageTargets.paths.find((path) => path === input.selectedEditTarget)
     : pageTargets.paths.length === 1 && !pageTargets.truncated ? pageTargets.paths[0] : undefined)
@@ -535,7 +587,6 @@ export function createTaskContract(input: {
       text: `Apply the earlier request only to the remaining target files. Earlier request: ${prior.originalText.slice(0, 1200)}`
     }]
   }
-  const projectStack = detectProjectStack(selected)
   // Implementing referenced recommendations makes each one a separate obligation —
   // every selected item, never an implicit first ten. The full text stays on the
   // contract's recommendations; the obligation line is only a prompt-sized pointer.
@@ -589,7 +640,7 @@ export function createTaskContract(input: {
   return {
     version: 2,
     requested,
-    taskId: input.taskId ?? randomUUID(),
+    taskId,
     revision: 1,
     threadId: input.threadId ?? null,
     originalText: input.text,
@@ -612,7 +663,7 @@ export function createTaskContract(input: {
       workspaceRoot: root,
       projectRoot: selected,
       projectId: selected ? createHash('sha256').update(selected).digest('hex').slice(0, 16) : null,
-      state: selected ? 'resolved' : matches.length > 1 ? 'ambiguous' : 'missing',
+      state: selected ? 'resolved' : ambiguous ? 'ambiguous' : 'missing',
       candidates: (selected ? [] : registry)
         .map((project) => (root ? relative(root, project.root) || '.' : project.name))
         .slice(0, 30),

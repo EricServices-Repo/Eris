@@ -15,7 +15,13 @@ interface AdditionalWorkspaceResults {
   'context-replay': import('../../../src/shared/context-memory').ContextDerivationStatus
   'context-changes': ReturnType<import('./chat-database').ChatDatabase['contextChanges']>
 }
+interface AdditionalWorkspaceResults {
+  'context-rank': import('./process-recall').ProcessRanking
+  'context-release': boolean
+}
 export type WorkspaceRequest =
+  | import('./process-recall').ProcessRecall
+  | { type: 'context-release'; key?: string }
   | { type: 'tree'; root: string; maxDepth: number }
   | { type: 'read'; path: string }
   | { type: 'context-evidence-capture'; root: string; paths: string[] }

@@ -1,0 +1,188 @@
+{
+  "version": 2,
+  "install": "segments",
+  "fullTierRecall": [
+    {
+      "envelopeMiB": 128,
+      "ownedMiB": 128,
+      "facts": 0,
+      "reason": "Optional recall scratch space was not admitted; using recent canonical history."
+    },
+    {
+      "envelopeMiB": 159,
+      "ownedMiB": 128,
+      "facts": 128,
+      "reason": null
+    }
+  ],
+  "evidence": "measured-process",
+  "boundary": "ContextMemoryStore in the measuring process; synthetic corpus; no UI or IPC load",
+  "heapSizeLimitMiB": 4192,
+  "runtime": {
+    "node": "24.22.0",
+    "electron": "44.9.3"
+  },
+  "processType": "utility",
+  "gcForcedBeforeSample": false,
+  "stopped": null,
+  "steps": [
+    {
+      "targetMiB": 128,
+      "threads": 1,
+      "ledgerOwnedMiB": 128,
+      "heapUsedMiB": 161,
+      "heapGrowthMiB": 138,
+      "rssMiB": 334,
+      "rssGrowthMiB": 251,
+      "heapPerLedgerByte": 1.07,
+      "rssPerLedgerByte": 1.96,
+      "heapLimitShare": 0.04,
+      "fillMs": 685,
+      "fillGc": {
+        "count": 39,
+        "totalMs": 55,
+        "maxMs": 6
+      },
+      "selectMs": {
+        "p50": 0.81,
+        "p95": 5.49,
+        "max": 5.49
+      },
+      "selectsWithNoFacts": 0,
+      "meanRetainedRowsPerSelect": 16427,
+      "selectGc": {
+        "count": 1,
+        "totalMs": 1,
+        "maxMs": 1
+      },
+      "selectMaxBlockMs": {
+        "p50": 0.45,
+        "p95": 2.33,
+        "max": 2.33
+      },
+      "installMs": {
+        "p50": 537.42,
+        "p95": 537.42,
+        "max": 537.42
+      },
+      "installMaxBlockMs": {
+        "p50": 7.88,
+        "p95": 7.88,
+        "max": 7.88
+      }
+    },
+    {
+      "targetMiB": 512,
+      "threads": 4,
+      "ledgerOwnedMiB": 512,
+      "heapUsedMiB": 294,
+      "heapGrowthMiB": 271,
+      "rssMiB": 843,
+      "rssGrowthMiB": 760,
+      "heapPerLedgerByte": 0.53,
+      "rssPerLedgerByte": 1.49,
+      "heapLimitShare": 0.07,
+      "fillMs": 1642,
+      "fillGc": {
+        "count": 90,
+        "totalMs": 131,
+        "maxMs": 10
+      },
+      "selectMs": {
+        "p50": 1.11,
+        "p95": 4.59,
+        "max": 4.59
+      },
+      "selectsWithNoFacts": 0,
+      "meanRetainedRowsPerSelect": 16427,
+      "selectGc": {
+        "count": 1,
+        "totalMs": 1,
+        "maxMs": 1
+      },
+      "selectMaxBlockMs": {
+        "p50": 0.58,
+        "p95": 1.87,
+        "max": 1.87
+      },
+      "installMs": {
+        "p50": 406.37,
+        "p95": 424.85,
+        "max": 424.85
+      },
+      "installMaxBlockMs": {
+        "p50": 3.9,
+        "p95": 13.06,
+        "max": 13.06
+      }
+    },
+    {
+      "targetMiB": 2048,
+      "threads": 14,
+      "ledgerOwnedMiB": 1792,
+      "heapUsedMiB": 1251,
+      "heapGrowthMiB": 1228,
+      "rssMiB": 1855,
+      "rssGrowthMiB": 1773,
+      "heapPerLedgerByte": 0.69,
+      "rssPerLedgerByte": 0.99,
+      "heapLimitShare": 0.3,
+      "fillMs": 5320,
+      "fillGc": {
+        "count": 295,
+        "totalMs": 439,
+        "maxMs": 13
+      },
+      "selectMs": {
+        "p50": 1.03,
+        "p95": 3.49,
+        "max": 3.49
+      },
+      "selectsWithNoFacts": 0,
+      "meanRetainedRowsPerSelect": 16425,
+      "selectGc": {
+        "count": 0,
+        "totalMs": 0,
+        "maxMs": 0
+      },
+      "selectMaxBlockMs": {
+        "p50": 0.53,
+        "p95": 1.78,
+        "max": 1.78
+      },
+      "installMs": {
+        "p50": 398.67,
+        "p95": 428.54,
+        "max": 428.54
+      },
+      "installMaxBlockMs": {
+        "p50": 2.69,
+        "p95": 3.91,
+        "max": 3.91
+      }
+    }
+  ],
+  "host": {
+    "platform": "win32",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i9-14900K",
+    "totalMemoryBytes": 68557799424
+  },
+  "mainProcess": {
+    "before": {
+      "rss": 64458752,
+      "heapTotal": 6291456,
+      "heapUsed": 3876808,
+      "external": 2639400,
+      "arrayBuffers": 0
+    },
+    "after": {
+      "rss": 70270976,
+      "heapTotal": 6291456,
+      "heapUsed": 3902244,
+      "external": 2629372,
+      "arrayBuffers": 0
+    }
+  },
+  "stage": "Electron utility process, synthetic hydration and selection. No renderer or live inference."
+}

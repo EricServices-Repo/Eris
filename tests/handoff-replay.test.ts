@@ -160,6 +160,7 @@ afterAll(() => rmSync(h.root, { recursive: true, force: true }))
 let folder: string
 let db: ChatDatabase
 const rows: HandoffReplayRow[] = []
+let persistedDiagnosticJobs: number | undefined
 
 const settings = (parallel = 1) => {
   const value = structuredClone(profileSettings.getDefaults())
@@ -581,14 +582,15 @@ describe('multi-agent RAM handoff replay', () => {
 
   it('refuses to create a real job from a diagnostics run', () => {
     use(settings(2))
-    const before = listBackgroundJobs(h.root).length
+    const before = new Set(listBackgroundJobs(h.root).map((job) => job.id))
     h.diagnostics = true
     expect(() =>
       enqueueBackgroundJob(h.root, { goal: 'diagnostic child', model: 'local-model' })
     ).toThrow(/disabled in diagnostics/)
     h.diagnostics = false
     expect(h.blocked).toHaveLength(1)
-    expect(listBackgroundJobs(h.root)).toHaveLength(before)
+    persistedDiagnosticJobs = listBackgroundJobs(h.root).filter((job) => !before.has(job.id)).length
+    expect(persistedDiagnosticJobs).toBe(0)
   })
 })
 
@@ -649,6 +651,11 @@ describe('handoff replay report', () => {
     ])
   })
 
+  it('does not accept a completed child with no captured request bytes', () => {
+    expect(evaluateHandoffReplay(report([{ ...complete[0]!, dispatchedChars: 0 }, ...complete.slice(1)])))
+      .toContain('HR-001 s: invalid dispatch accounting')
+  })
+
   it('fails when memory or a job outlives the replay', () => {
     expect(
       evaluateHandoffReplay({
@@ -665,7 +672,7 @@ describe('handoff replay report', () => {
       rows,
       resources: {
         reservedBytesAfter: contextMemoryStore.ledger.reservedBytes,
-        persistedDiagnosticJobs: 0
+        persistedDiagnosticJobs: persistedDiagnosticJobs ?? -1
       }
     }
     expect(evaluateHandoffReplay(captured)).toEqual([])

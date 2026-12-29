@@ -1,3 +1,4 @@
+import { requestStream, reduceRequestStream } from '../src/shared/request-stream'
 import { randomUUID } from 'crypto'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -5,6 +6,7 @@ import {
   finishChatJob,
   flushChatJobs,
   getChatJob,
+  listChatActivity,
   isChatJobTerminal,
   markChatJobRunning,
   recordChatJobEvent
@@ -183,4 +185,50 @@ describe('observed chat progress (#470)', () => {
     finishChatJob(id, 'done')
     await flushChatJobs()
   })
+})
+
+it('replays a request once across reload, replacement, duplicate delivery and terminal events', async () => {
+  const id = await admitted()
+  const { sent, target } = renderer()
+  const publish = chatPublisher(id, target)
+  publish('chat:answer', { requestId: id, chunk: 'A' })
+  const snapshot = getChatJob(id)!
+  let state = requestStream(id, snapshot.answer, snapshot.streamSequence)
+  publish('chat:answer', { requestId: id, chunk: 'A' })
+  for (const [, event] of [...sent, ...sent]) {
+    state = reduceRequestStream(state, { type: 'answer', requestId: id, chunk: String(event.chunk),
+      streamSequence: Number(event.streamSequence) })
+  }
+  expect(state.answer).toBe('AA')
+  expect(reduceRequestStream(state, { type: 'answer', requestId: 'other', chunk: 'wrong' })).toBe(state)
+  state = reduceRequestStream(state, { type: 'answer', requestId: id, chunk: 'B', replace: true })
+  expect(state.answer).toBe('B')
+  state = reduceRequestStream(state, { type: 'terminal', requestId: id })
+  expect(reduceRequestStream(state, { type: 'reasoning', requestId: id, chunk: 'late' })).toBe(state)
+  publish('chat:done', { requestId: id })
+  await flushChatJobs()
+})
+
+it.each(['chat:done', 'chat:error'])('keeps %s terminal when IPC delivery fails', async (channel) => {
+  const id = await admitted()
+  const publish = chatPublisher(id, () => ({
+    isDestroyed: () => false,
+    send: () => { throw new Error('renderer gone') }
+  }))
+  expect(() => publish(channel, { requestId: id })).toThrow('renderer gone')
+  expect(getChatJob(id)?.status).toBe(channel === 'chat:done' ? 'done' : 'failed')
+  expect(recordChatJobEvent(id, 'chat:answer', { chunk: 'late' })).toBe(false)
+  await flushChatJobs()
+})
+
+it('limits chat summaries to the selected workspace and omits private transcripts', async () => {
+  const id = await admitted()
+  recordChatJobEvent(id, 'chat:chunk', { chunk: 'private answer' })
+  expect(listChatActivity('/other').some((item) => item.id === id)).toBe(false)
+  const item = listChatActivity('/fixture').find((item) => item.id === id)
+  expect(item).toMatchObject({ id, status: 'running', goal: 'fixture' })
+  expect(item).not.toHaveProperty('answer')
+  expect(item).not.toHaveProperty('events')
+  finishChatJob(id, 'done')
+  await flushChatJobs()
 })

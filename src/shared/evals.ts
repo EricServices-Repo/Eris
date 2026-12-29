@@ -46,6 +46,12 @@ export const EvalCheckSchema = z.discriminatedUnion('type', [
     from: z.json(),
     to: z.json()
   }),
+  z.object({
+    type: z.literal('route_reachability'),
+    path: SandboxPathSchema,
+    start: z.string().min(1).max(512),
+    destinations: z.array(z.string().min(1).max(512)).min(1).max(64)
+  }),
   z.object({ type: z.literal('file_exists'), path: SandboxPathSchema }),
   z.object({ type: z.literal('file_absent'), path: SandboxPathSchema }),
   z.object({

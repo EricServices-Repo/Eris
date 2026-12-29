@@ -1,12 +1,13 @@
 import { TaskTimelineView } from '../chat/TaskTimeline'
 import { useEffect, useState } from 'react'
 import type { TaskContract } from '@/shared/task-contract'
-import type { ChatJobSnapshot } from '@/shared/chat-jobs'
+import type { ChatActivity, ChatJobSnapshot } from '@/shared/chat-jobs'
 
 const text = (value: unknown) => (typeof value === 'string' ? value : '')
 
 /** Main-process activity survives panel switches and renderer reconnection. */
-export function ChatAgentActivity() {
+export function ChatAgentActivity({ onOpen }: { onOpen?: (id: string) => void }) {
+  const [sessions, setSessions] = useState<ChatActivity[]>([])
   const [job, setJob] = useState<ChatJobSnapshot | null>(null)
   const [error, setError] = useState('')
   useEffect(() => {
@@ -14,8 +15,11 @@ export function ChatAgentActivity() {
     let timer: ReturnType<typeof setTimeout>
     const refresh = async () => {
       try {
-        const next = await window.ide.getLatestChatJob()
+        const [next, activity] = await Promise.all([
+          window.ide.getLatestChatJob(), window.ide.listChatActivity()
+        ])
         if (!disposed) {
+          setSessions(activity)
           setJob(next)
           setError('')
         }
@@ -53,6 +57,28 @@ export function ChatAgentActivity() {
   }
   return (
     <section className="agent-chat-activity" aria-label="Latest chat activity">
+      {sessions.length > 0 && (
+        <details open={sessions.some((item) => item.status === 'running' || item.status === 'queued')}>
+          <summary>Chat sessions ({sessions.length})</summary>
+          {sessions.map((item) => (
+            <article key={item.id} className="agent-session">
+              <div className="agent-section-heading">
+                <strong>{item.status}</strong>
+                {item.threadId && onOpen && (
+                  <button type="button" onClick={() => onOpen(item.threadId!)}>Open</button>
+                )}
+                {item.pending > 0 && <span>{item.pending} awaiting input</span>}
+                {(item.status === 'running' || item.status === 'queued') && (
+                  <button type="button" onClick={() => void window.ide.stopChat(item.id)
+                    .catch(() => setError('Could not stop this chat.'))}>Stop</button>
+                )}
+              </div>
+              <p className="agent-current-goal">{item.goal}</p>
+              {item.statusText && <small>{item.statusText}</small>}
+            </article>
+          ))}
+        </details>
+      )}
       <div className="agent-section-heading">
         <h3>Latest chat</h3>
         <span className={`agents-inbox-status ${job?.status === 'running' ? 'is-live' : ''}`}>

@@ -1294,8 +1294,8 @@ export default function App() {
                       void openFile(resolveWorkspacePath(path))
                       showRightPanel('editor')
                     }}
-                    onOpenChat={() => {
-                      /* chat is always visible on the left */
+                    onOpenChat={(id) => {
+                      if (id) void selectThread(id).catch((error) => setChatError(String(error)))
                     }}
                   />
                 </Suspense>

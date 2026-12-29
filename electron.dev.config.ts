@@ -42,6 +42,7 @@ export default defineConfig(({ command }) => ({
         input: {
           index: resolve('electron/dev/main.ts'),
           'quality-scenarios': resolve('electron/dev/scenario-main.ts'),
+          'embedding-worker': resolve('electron/main/embedding-worker.ts'),
           'llama-worker': resolve('electron/main/llama-worker.ts'),
           'workspace-worker': resolve('electron/main/workspace-worker.ts')
         }

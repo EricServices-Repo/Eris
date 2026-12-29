@@ -1,3 +1,4 @@
+import { planBackgroundAdmission } from '../electron/main/services/background-agents'
 import { resolveTaskDecision } from '../electron/main/services/task-resolver'
 import { LocalModelWorkerError } from '../electron/main/services/llama-worker-channel'
 import { modelInputBudget } from '../src/shared/model-context'
@@ -433,7 +434,15 @@ describe('provider setups at the production chat boundary', () => {
     }, async () => {
       const initial = await planInitialChatTurn(input)
       expect(initial.models.chat).toBe('')
+      const legacy = planBackgroundAdmission(root, { goal: text, model: 'builtin:composer-lite' }, s, input.getSecret)
+      if (local) {
+        const migrated = await legacy
+        expect(migrated.modelPolicy).toBe('auto-local')
+        expect(h.localRefs).toContain(migrated.model)
+      } else await expect(legacy).rejects.toThrow(/No eligible|Connect a model|local/i)
+      const admission = planBackgroundAdmission(root, { goal: text, model: policy }, s, input.getSecret)
       if (!eligible.length) {
+        await expect(admission).rejects.toThrow(/No eligible model|Connect a model/i)
         expect(initial.error).toContain('No eligible model')
         expect(requests).toHaveLength(0)
         return
@@ -441,6 +450,16 @@ describe('provider setups at the production chat boundary', () => {
       const { plan, task } = await resolveChatTurnContract(input, initial)
       expect(plan.error).toBeUndefined()
       expect(eligible).toContain(plan.models.chat)
+      const background = await admission
+      expect(eligible).toContain(background.model)
+      expect(background.modelPolicy).toBe(policy)
+      for (const purpose of ['route', 'resolve', 'compact', 'outcome'] as const) {
+        expect(helperModel(s, plan, purpose)).toBeUndefined()
+        for (const helperCalls of ['primary', 'fast'] as const) {
+          const configured = { ...s, agent: { ...s.agent, helperCalls } }
+          expect(eligible).toContain(helperModel(configured, plan, purpose))
+        }
+      }
       expect(task.authority.edit).toBe(false)
       const { primary, fast } = plan.models
       if (!primary || !fast) throw new Error('Auto did not resolve both parent model classes')

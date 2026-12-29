@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest'
+import { ForegroundTasks } from '../electron/main/services/foreground-tasks'
+
+function fixture() {
+  const queue = new ForegroundTasks()
+  const order: string[] = []
+  const releases = new Map<string, () => void>()
+  const start = (id: string, thread = id, root = 'root', readOnly = true, limit = 3) =>
+    queue.run(id, queue, async () => {
+      order.push(id)
+      await new Promise<void>((resolve) => releases.set(id, resolve))
+    }, { root, thread, readOnly, limit })
+  return { start, queue, order, finish: (id: string) => releases.get(id)!() }
+}
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+describe('parallel foreground admission', () => {
+  it('shares reads, preserves thread order and enforces the global cap', async () => {
+    const { start, finish, order } = fixture()
+    const all = [start('a'), start('next', 'a'), start('b'), start('c'), start('d')]
+    await tick()
+    expect(order).toEqual(['a', 'b', 'c'])
+    finish('a')
+    await tick()
+    expect(order).toEqual(['a', 'b', 'c', 'next'])
+    finish('next')
+    await tick()
+    expect(order.at(-1)).toBe('d')
+    for (const id of ['b', 'c', 'd']) finish(id)
+    await Promise.all(all)
+  })
+
+  it('protects a waiting writer from later readers while admitting another checkout', async () => {
+    const { start, finish, order } = fixture()
+    const all = [start('a'), start('w', 'b', 'root', false), start('c'), start('d', 'd', 'other', false)]
+    await tick()
+    expect(order).toEqual(['a', 'd'])
+    finish('a')
+    await tick()
+    expect(order).toEqual(['a', 'd', 'w'])
+    finish('w')
+    await tick()
+    expect(order.at(-1)).toBe('c')
+    finish('c')
+    finish('d')
+    await Promise.all(all)
+  })
+
+  it('releases a queued writer on owned cancellation without stopping readers', async () => {
+    const { start, finish, order, queue } = fixture()
+    const a = start('a')
+    const w = start('w', 'b', 'root', false)
+    const c = start('c')
+    expect(queue.stop('w', {})).toBe(false)
+    expect(queue.stop('w', queue)).toBe(true)
+    await expect(w).rejects.toMatchObject({ name: 'AbortError' })
+    await tick()
+    expect(order).toEqual(['a', 'c'])
+    finish('a')
+    finish('c')
+    await Promise.all([a, c])
+  })
+
+  it('retains serial behavior at limit one', async () => {
+    const { start, finish, order } = fixture()
+    const a = start('a', 'a', 'one', false, 1)
+    const b = start('b', 'b', 'two', false, 1)
+    await tick()
+    expect(order).toEqual(['a'])
+    finish('a')
+    await a
+    await tick()
+    finish('b')
+    await b
+  })
+})

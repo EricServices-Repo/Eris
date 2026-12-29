@@ -270,6 +270,8 @@ export function recordChatJobEvent(
       source: 'approval',
       reason: 'Your response was received'
     })
+  if (channel === 'chat:answer' || channel === 'chat:reasoning' || channel === 'chat:thinking')
+    job.streamSequence = (job.streamSequence ?? 0) + 1
   if (channel === 'chat:answer') {
     const chunk = typeof payload.chunk === 'string' ? payload.chunk : ''
     job.answer = payload.replace ? chunk : job.answer + chunk
@@ -343,6 +345,16 @@ function recovered(job: ChatJobSnapshot): ChatJobSnapshot {
   jobs.set(job.id, job)
   return structuredClone(job)
 }
+/** Never send full transcripts or approval tokens in the activity list. */
+export function listChatActivity(workspacePath: string | null) {
+  return [...jobs.values()]
+    .filter((job) => job.workspacePath === workspacePath)
+    .sort((a, b) => Number(active(b)) - Number(active(a)) || b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, 50)
+    .map(({ id, threadId, goal, status, statusText, updatedAt }) => ({
+      id, threadId, goal: goal.slice(0, 240), status, statusText: statusText?.slice(0, 240) ?? null, updatedAt
+    }))
+}
 export function getLatestChatJob(
   workspacePath?: string | null,
   threadId?: string | null
@@ -389,4 +401,8 @@ export async function flushChatJobs(): Promise<void> {
   }
   persistTimers.clear()
   await persistGate
+}
+
+export function chatStreamSequence(id: string) {
+  return jobs.get(id)?.streamSequence
 }

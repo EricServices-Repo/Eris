@@ -13,11 +13,11 @@
  * says so.
  *
  * Memory sources: darwin vm_stat (free, file-backed and purgeable pages), linux
- * /proc/meminfo (MemAvailable, Cached). Windows has no file-cache counter here; it
- * records os.freemem only, which is the number the dedicated-GPU run needs most.
+ * /proc/meminfo (MemAvailable, Cached). Windows samples the system cache and normal-priority standby list via CIM.
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { cpus, freemem, totalmem } from 'node:os'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,7 +34,16 @@ const MiB = 1024 ** 2
 export function systemMemory() {
   const out = { freeBytes: freemem(), availableBytes: null, fileCacheBytes: null }
   try {
-    if (process.platform === 'darwin') {
+    if (process.platform === 'win32') {
+      out.availableBytes = out.freeBytes
+      const counters = JSON.parse(execFileSync('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        '$ErrorActionPreference="Stop"; Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory | Select-Object AvailableBytes,CacheBytes,StandbyCacheNormalPriorityBytes | ConvertTo-Json -Compress'
+      ], { encoding: 'utf8', windowsHide: true, timeout: 10000 }))
+      out.availableBytes = counters.AvailableBytes
+      out.fileCacheBytes = counters.CacheBytes
+      out.standbyBytes = counters.StandbyCacheNormalPriorityBytes
+    } else if (process.platform === 'darwin') {
       const text = execFileSync('vm_stat', { encoding: 'utf8' })
       const page = Number(/page size of (\d+)/.exec(text)?.[1] ?? 16384)
       const pages = (name) => Number(new RegExp(`${name}:\\s+(\\d+)`).exec(text)?.[1] ?? 0) * page
@@ -57,7 +66,7 @@ async function child() {
   const { getLlama } = await import('node-llama-cpp')
   const useMmap = args.mmap === 'on'
   const before = systemMemory()
-  const llama = await getLlama()
+  const llama = await getLlama({ gpu: args.gpu || 'auto', build: 'never' })
   const start = performance.now()
   const model = await llama.loadModel({
     modelPath: args.model,
@@ -66,6 +75,9 @@ async function child() {
     gpuLayers: 'max'
   })
   const loadMs = performance.now() - start
+  const blocks = model.fileInfo.architectureMetadata.block_count
+  if (!llama.gpu || model.useMmap !== useMmap || !(model.gpuLayers > blocks))
+    throw new Error('Cannot confirm requested mmap mode and full GPU offload')
   const context = await model.createContext({ contextSize: 2048 })
   await new Promise((resolve) => setTimeout(resolve, 1500))
   const after = systemMemory()
@@ -76,6 +88,8 @@ async function child() {
       loadMs: Math.round(loadMs),
       gpuLayers: model.gpuLayers,
       gpu: llama.gpu,
+      blocks,
+      unifiedBytes: vram.unifiedSize,
       rssBytes: process.memoryUsage().rss,
       vramUsedBytes: vram.used,
       before,
@@ -91,15 +105,16 @@ function sample(mode) {
   return new Promise((resolve, reject) => {
     const proc = spawn(
       process.execPath,
-      [fileURLToPath(import.meta.url), '--child', '1', '--model', args.model, '--mmap', mode],
-      { stdio: ['ignore', 'pipe', 'ignore'] }
+      [fileURLToPath(import.meta.url), '--child', '1', '--model', args.model, '--mmap', mode, '--gpu', args.gpu || 'auto'],
+      { stdio: ['ignore', 'pipe', 'inherit'] }
     )
     let text = ''
     proc.stdout.on('data', (chunk) => (text += chunk))
-    proc.on('exit', (code) => {
+    proc.on('error', reject)
+    proc.on('close', (code) => {
       const line = text.trim().split('\n').pop()
-      if (code === 0 && line) resolve(JSON.parse(line))
-      else reject(new Error(`child (${mode}) exited ${code}`))
+      if (code !== 0 || !line) return reject(new Error(`child (${mode}) exited ${code}`))
+      try { resolve(JSON.parse(line)) } catch (error) { reject(error) }
     })
   })
 }
@@ -114,6 +129,7 @@ async function main() {
     process.exit(2)
   }
   const repeats = Number(args.repeats ?? 3)
+  if (!Number.isInteger(repeats) || repeats < 1 || repeats > 100) throw new Error('Invalid repeat count')
   const samples = []
   for (let i = 0; i < repeats; i++)
     for (const mode of i % 2 ? ['off', 'on'] : ['on', 'off'])
@@ -129,11 +145,14 @@ async function main() {
       freeDeltaMiBMedian: mib(rows.map((row) => delta(row, 'freeBytes'))),
       availableDeltaMiBMedian: mib(rows.map((row) => delta(row, 'availableBytes'))),
       fileCacheDeltaMiBMedian: mib(rows.map((row) => delta(row, 'fileCacheBytes'))),
+      standbyDeltaMiBMedian: mib(rows.map((row) => delta(row, 'standbyBytes'))),
       gpuLayers: rows[0]?.gpuLayers
     }
   }
   const report = {
     version: 1,
+    issue: 231,
+    nodeLlamaCpp: createRequire(import.meta.url)('../node_modules/node-llama-cpp/package.json').version,
     evidence: 'live-hardware',
     model: basename(args.model),
     modelBytes: statSync(args.model).size,

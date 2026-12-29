@@ -7,10 +7,14 @@ export type ChatJobEvent = {
   payload: Record<string, unknown>
 }
 
+export type ChatActivity = Pick<ChatJobSnapshot,
+  'id' | 'threadId' | 'goal' | 'status' | 'statusText' | 'updatedAt'> & { pending: number }
+
 export type ChatJobSnapshot = {
   id: string
   submissionDigest?: string
   cursor?: number
+  streamSequence?: number
   persistenceError?: string
   /** Events that arrived after the job ended; recorded, never applied. */
   lateEvents?: number

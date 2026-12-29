@@ -31,10 +31,10 @@ import {
  * #306 IW-03: read_file already refuses a path whose real location is outside the
  * workspace. Directory walkers must not reach the same bytes by following a link.
  */
-describe('workspace walkers do not follow symlinks out of the workspace (#306)', () => {
+describe.each(['directory', 'file'])('workspace walkers do not follow %s links outside the workspace (#306)', (kind) => {
   let base: string
   let ws: string
-  beforeEach(() => {
+  beforeEach((context) => {
     base = realpathSync(mkdtempSync(join(tmpdir(), 'eris-symlink-')))
     ws = join(base, 'ws')
     const outside = join(base, 'outside')
@@ -45,8 +45,17 @@ describe('workspace walkers do not follow symlinks out of the workspace (#306)',
       join(outside, 'secret.ts'),
       'export function leakedSecret() { return "MARKER-OUTSIDE" }\n'
     )
-    symlinkSync(outside, join(ws, 'linked-dir'))
-    symlinkSync(join(outside, 'secret.ts'), join(ws, 'src', 'linked-file.ts'))
+    if (kind === 'directory') {
+      symlinkSync(outside, join(ws, 'linked-dir'), process.platform === 'win32' ? 'junction' : 'dir')
+    } else {
+      try {
+        symlinkSync(join(outside, 'secret.ts'), join(ws, 'src', 'linked-file.ts'))
+      } catch (error) {
+        if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM')
+          context.skip('Windows file symlinks require Developer Mode or symlink privileges')
+        throw error
+      }
+    }
     invalidateWorkspaceSearchCache(ws)
   })
   afterEach(() => rmSync(base, { recursive: true, force: true }))
@@ -65,8 +74,7 @@ describe('workspace walkers do not follow symlinks out of the workspace (#306)',
 
   it('tree shows links as entries without walking into them', () => {
     const tree = workspaceTree(ws, '.', 4)
-    expect(tree).toContain('linked-dir@')
-    expect(tree).toContain('linked-file.ts@')
+    expect(tree).toContain(kind === 'directory' ? 'linked-dir@' : 'linked-file.ts@')
     expect(tree).not.toContain('secret.ts')
   })
 
