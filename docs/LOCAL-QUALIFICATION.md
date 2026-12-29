@@ -1,6 +1,6 @@
 # Local qualification on Windows x64
 
-All live tests use local models, synthetic prompts or a disposable loopback site. No external provider, signing service, real account usage or production deployment is part of this evidence. The 0.7.16 checkout uses the locked node-llama-cpp 3.22.1. The live worker report records its built digest and the base commit of the working tree.
+All live tests use local models, synthetic prompts or a disposable loopback site. No external provider, signing service, real account usage or production deployment is part of this evidence. The 0.7.16 checkout uses the locked node-llama-cpp 3.22.1. The standalone worker trials record their original local build digest and source revision before the PR branch was assembled. The PR validation section in ISSUE-REVIEW.md identifies later builds separately.
 
 ## Chat and worktrees
 
@@ -23,6 +23,10 @@ For an opt-in installation, place the original [BGE small English Q8 GGUF](https
 Explicit conversation search considers up to 96 recent rows after scope, exclusion and sensitivity checks. Code search takes up to 96 chunks from at most 48 candidate paths, rechecking ignore rules and text before presenting a match. This is a bounded rerank. It provides no repository-wide recall guarantee.
 
 The [28-case labelled benchmark](../checks/performance/observations/embedding-recall-windows.json) measured 14/22 paraphrases retrieved in the first five lexical results and 21/22 for the best-rank merge. Both found 6/6 lexical controls. Reciprocal rank fusion found 14/22 paraphrases. This evaluation used whole benchmark threads, separate from the bounded production search. The Electron utility fixture checked missing-model fallback, ranking and cancellation.
+
+**Cache local code vectors** is a separate, default-off user setting for CPU search. A workspace can opt out. A workspace or synced profile cannot grant consent. This cache stores up to 8,192 derived code vectors on this device in `code-vectors.sqlite`. The data is sensitive and unencrypted. Cache keys hash the workspace and embedding input. Raw source, filenames, queries and chat rows are excluded. Turn off the cache in user settings to remove the database. Disabling CPU search alone stops search without purging the cache.
+
+Code search reuses unchanged vectors on the next explicit request. A model or format change clears the previous vector space. Changed or newly ignored input cannot supply stale results. Old entries can remain until eviction or deletion. No idle crawl runs. The Electron CPU fixture verified a cold score, repeat ranking after reopening the cache and deletion in a disposable profile.
 
 ## Native sequence retention
 
@@ -57,6 +61,14 @@ The process fixture stores a synthetic chat, checks exclusion, kills its own con
 node node_modules/vite/bin/vite.js build --config checks/vite.performance-node.config.ts *> node_modules/eris-gate-build.log; if ($LASTEXITCODE -eq 0) { node node_modules/electron/cli.js scripts/measure-memory-utility.cjs checks/performance/observations/memory-utility-windows.json }
 node -e "require('esbuild').buildSync({entryPoints:['scripts/memory-process-fixture.cjs'],bundle:true,platform:'node',packages:'external',outfile:'out/main/memory-fixture.cjs'})"; if ($LASTEXITCODE -eq 0) { node node_modules/electron/cli.js out/main/memory-fixture.cjs }
 ```
+
+## Local next-edit suggestions
+
+In Settings → Editor choose **Next edit suggestions**. The default is off. Conservative waits 650 ms after typing, eager waits 200 ms. Select a complete variable name in a JavaScript or TypeScript file, then type its replacement. A hint shows the proposed name and destination line. Press Tab to jump, Tab again to apply one edit, or Escape to dismiss. Use Undo to reverse the applied edit. The command palette also offers **Do not suggest a rename here again** for the current edit location.
+
+The renderer sends one bounded document to an isolated local worker. The TypeScript language service uses a single virtual file and has no project or filesystem access. The worker checks the original symbol, skips strings and comments and rejects conflicting names. The renderer rechecks the document version and target text. The feature accepts files of at most 131,072 UTF-16 code units. It does not predict general edits, imports or changes to other files.
+
+`node scripts/next-edit-fixture.mjs` exercised a real Monaco instance in an isolated Electron window. Jump, accept, undo, dismissal and ordinary Tab passed. Unit cases cover JavaScript and TypeScript, shadowing, stale targets, invalid names and changes outside the selected identifier.
 
 ## Inline completions
 
