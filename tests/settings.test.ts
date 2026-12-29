@@ -471,3 +471,21 @@ it('keeps dedicated completion selection local and independent of the chat desti
     expect(SettingsSchema.safeParse(defaults).success).toBe(false)
   }
 })
+
+it('requires user consent for saving code vectors even in a trusted workspace', () => {
+  const root = mkdtempSync(join(tmpdir(), 'eris-code-cache-'))
+  try {
+    writeUserSettings({})
+    setWorkspaceTrusted(root, true)
+    setSettings('workspace', { intelligence: { cacheCodeVectors: true } }, root)
+    expect(getResolvedSettings(root).intelligence.cacheCodeVectors).toBe(false)
+    setSettings('user', { intelligence: { cacheCodeVectors: true } }, root)
+    expect(getResolvedSettings(root).intelligence.cacheCodeVectors).toBe(true)
+    setSettings('workspace', { intelligence: { cacheCodeVectors: false } }, root)
+    expect(getResolvedSettings(root).intelligence.cacheCodeVectors).toBe(false)
+  } finally {
+    setWorkspaceTrusted(root, false)
+    writeUserSettings({})
+    rmSync(root, { recursive: true, force: true })
+  }
+})

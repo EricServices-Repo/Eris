@@ -42,6 +42,7 @@
   },
   "intelligence": {
     "cpuSemanticSearch": false,
+    "cacheCodeVectors": false,
     "embeddingProvider": "auto",
     "embeddingModel": "",
     "languageServers": [

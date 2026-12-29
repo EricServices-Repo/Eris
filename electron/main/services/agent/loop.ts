@@ -1,3 +1,4 @@
+import { getResolvedSettings } from '../settings'
 import { retainedSequence } from '../retained-sequence'
 import { loadedModelFacts } from '../model-runtime'
 import { memoryKey } from '../context-memory'
@@ -4029,7 +4030,10 @@ async function* runAgentInternal(options: {
             const query =
               argString(call.args, 'query') || argString(call.args, 'pattern') || originalUserGoal
             const retrieved = await inspectWorkspace(workspacePath, query, 8, {
-              cpu: options.settings.intelligence.cpuSemanticSearch, signal: options.signal
+              cpu: options.settings.intelligence.cpuSemanticSearch,
+              cacheCode: () => !activeDiagnosticsScope() && options.settings.intelligence.cacheCodeVectors &&
+                getResolvedSettings(workspacePath).intelligence.cacheCodeVectors,
+              signal: options.signal
             })
             result = { ok: retrieved.ok, detail: retrieved.detail, mutated: false }
           } else if (call.name === 'related_files') {

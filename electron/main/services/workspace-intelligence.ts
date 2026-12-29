@@ -1,4 +1,4 @@
-import { scoreDocuments } from './cpu-search'
+import { codeScorer, scoreDocuments } from './cpu-search'
 import { semanticCode } from './semantic-code'
 import { bestRank } from './code-chunker'
 import { ensureCodeIndexAsync } from './code-index'
@@ -26,7 +26,7 @@ export async function inspectWorkspace(
   workspacePath: string,
   query: string,
   maxFiles = 8,
-  options?: { cpu: boolean; signal?: AbortSignal }
+  options?: { cpu: boolean; cacheCode?: () => boolean; signal?: AbortSignal }
 ): Promise<WorkspaceIntelligenceResult> {
   const symbols = querySymbols(query)
   const [retrieval, symbolResults] = await Promise.all([
@@ -49,7 +49,8 @@ export async function inspectWorkspace(
     .slice(0, maxFiles)
   const index = options?.cpu ? await ensureCodeIndexAsync(workspacePath).catch(() => null) : null
   const learned = index ? await semanticCode(workspacePath,
-    [...new Set([...lexical, ...index.files])], query, scoreDocuments, options?.signal) : []
+    [...new Set([...lexical, ...index.files])], query, (q, docs, signal) =>
+      (options?.cacheCode?.() ? codeScorer(workspacePath) : scoreDocuments)(q, docs, signal), options?.signal) : []
   const paths = bestRank(lexical, learned.map((chunk) => chunk.path), maxFiles)
   const semantic = learned.length ? '[Local BGE CPU matches, no remote transfer]\n' +
     learned.filter((chunk) => paths.includes(chunk.path)).map((chunk) =>

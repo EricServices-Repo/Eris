@@ -211,6 +211,7 @@ export const SettingsSchema = z.object({
   intelligence: z.object({
     /** auto = embeddingModel on a connection when set, else local hashed vectors */
     cpuSemanticSearch: z.boolean().default(false),
+    cacheCodeVectors: z.boolean().default(false),
     embeddingProvider: z.enum(['auto', 'local', 'connection']),
     /** Model name served by a connection, e.g. nomic-embed-text on Ollama */
     embeddingModel: z.string(),

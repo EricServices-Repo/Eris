@@ -1,3 +1,4 @@
+import { clearCodeVectors } from '../services/cpu-search'
 import { credentialStore } from '../services/credential-store'
 import { configureContextTier } from '../services/context-tier-budget'
 import { ipcMain } from 'electron'
@@ -28,16 +29,19 @@ export function registerSettingsIpc(): void {
 
   ipcMain.handle('settings:getLayered', () => getLayeredSettings(appState.currentWorkspace))
   ipcMain.handle('settings:getResolved', () => getResolvedSettings(appState.currentWorkspace))
-  ipcMain.handle('settings:set', (_e, scope: SettingsScope, patch: SettingsPatch) => {
+  ipcMain.handle('settings:set', async (_e, scope: SettingsScope, patch: SettingsPatch) => {
     const next = setSettings(scope, patch, appState.currentWorkspace)
     configureContextTier()
+    if (scope === 'user' && patch.intelligence?.cacheCodeVectors === false) await clearCodeVectors()
     if (patch.mcp) refreshIntelligence()
     configureLogger(next)
     logInfo('Settings updated', { scope, keys: Object.keys(patch) })
     return next
   })
-  ipcMain.handle('settings:resetKey', (_e, scope: SettingsScope, pathKeys: string[]) => {
+  ipcMain.handle('settings:resetKey', async (_e, scope: SettingsScope, pathKeys: string[]) => {
     const next = resetSettingKey(scope, pathKeys, appState.currentWorkspace)
+    if (scope === 'user' && pathKeys[0] === 'intelligence' && (!pathKeys[1] || pathKeys[1] === 'cacheCodeVectors'))
+      await clearCodeVectors()
     configureContextTier()
     configureLogger(next)
     return next

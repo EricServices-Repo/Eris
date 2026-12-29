@@ -342,6 +342,13 @@ export function settingFields(agentIds: string[], completions: Record<string, st
     },
     {
       cat: 'editor',
+      label: 'Cache local code vectors',
+      hint: 'User opt-in for CPU search. Keep derived code vectors on disk across searches. Turn off in user settings to delete all cached vectors.',
+      path: ['intelligence', 'cacheCodeVectors'],
+      type: 'boolean'
+    },
+    {
+      cat: 'editor',
       label: 'Embedding provider',
       hint: 'External embedding utility only. CPU search runs locally.',
       path: ['intelligence', 'embeddingProvider'],

@@ -350,6 +350,11 @@ function buildResolvedSettings(workspacePath: string | null): AppSettings {
       )
     )
   )
+  merged.intelligence = {
+    ...(merged.intelligence as Record<string, unknown>),
+    cacheCodeVectors: userLayer.intelligence?.cacheCodeVectors === true &&
+      workspaceLayer.intelligence?.cacheCodeVectors !== false
+  }
   const agent = { ...(merged.agent as Record<string, unknown>) }
   if (typeof agent.systemPrompt === 'string' && SUPERSEDED_SHARED_RULES.includes(agent.systemPrompt.trim()))
     agent.systemPrompt = getDefaults().agent.systemPrompt
