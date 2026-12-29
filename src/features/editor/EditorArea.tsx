@@ -1,3 +1,4 @@
+import { installNextEdit } from './next-edit'
 import { completionModel, completionWindow, typedRemainder, type CompletionSample } from '@/shared/inline-completion'
 import { PanelActions } from '@/components/PanelActions'
 import { LanguageTools } from './LanguageTools'
@@ -640,6 +641,8 @@ export function EditorArea({
               })
 
               editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.Backslash, requestTabComplete)
+              disposablesRef.current.push(installNextEdit(editor,
+                () => runtimeRef.current.settings.editor.nextEdit ?? 'off', () => activeRef.current?.language ?? ''))
               const recent = new WeakMap<object, CompletionSample & { text: string; time: number }>()
               // Monaco owns multiline rendering, partial acceptance, typing through and Tab.
               disposablesRef.current.push(monaco.languages.registerInlineCompletionsProvider('*', {

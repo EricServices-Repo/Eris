@@ -294,6 +294,7 @@ export const SettingsSchema = z.object({
     theme: z.enum(['vs-dark', 'vs', 'hc-black']),
     /** Debounced as-you-type ghost completions (⌥\\ still forces one). */
     inlineSuggest: z.boolean(),
+    nextEdit: z.enum(['off', 'conservative', 'eager']).optional(),
     /** Empty follows chat selection. A separate completion target must stay on this device. */
     completionModel: z.union([z.literal(''), z.string().startsWith('local:').min(7).max(512)]).optional(),
     /** Font family for assistant chat replies (code fences stay monospace). */

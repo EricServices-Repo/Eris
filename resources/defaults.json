@@ -121,6 +121,7 @@
     "theme": "vs-dark",
     "inlineSuggest": true,
     "completionModel": "",
+    "nextEdit": "off",
     "chatFont": "mono"
   },
   "general": {

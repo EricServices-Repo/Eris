@@ -400,6 +400,14 @@ export function settingFields(agentIds: string[], completions: Record<string, st
     },
     {
       cat: 'editor',
+      label: 'Next edit suggestions',
+      path: ['editor', 'nextEdit'],
+      type: 'select',
+      options: ['off', 'conservative', 'eager'],
+      hint: 'Select and replace a JavaScript or TypeScript variable. Tab jumps to a related use, then Tab applies the rename.'
+    },
+    {
+      cat: 'editor',
       label: 'Completion model',
       path: ['editor', 'completionModel'],
       type: 'select',
