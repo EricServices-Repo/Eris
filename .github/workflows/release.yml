@@ -26,7 +26,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 jobs:
@@ -92,6 +92,7 @@ jobs:
           if-no-files-found: error
 
   build:
+    environment: production-signing
     needs: [resolve-version, context-evidence]
     strategy:
       fail-fast: false
@@ -121,17 +122,10 @@ jobs:
       - name: Build macOS (dmg + zip)
         if: matrix.platform == 'mac'
         run: |
-          if [ -n "$MAC_CERT_P12_BASE64" ]; then
-            export CSC_LINK="$MAC_CERT_P12_BASE64"
-            export CSC_KEY_PASSWORD="$MAC_CERT_PASSWORD"
-          else
-            export CSC_IDENTITY_AUTO_DISCOVERY=false
-          fi
-          if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
-            export APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
-          else
-            unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
-          fi
+          set -euo pipefail
+          : "${MAC_CERT_P12_BASE64:?Missing Mac signing certificate}" "${MAC_CERT_PASSWORD:?Missing Mac certificate password}"
+          : "${APPLE_ID:?Missing Apple ID}" "${APPLE_APP_SPECIFIC_PASSWORD:?Missing notarization password}" "${APPLE_TEAM_ID:?Missing Apple team}"
+          export CSC_LINK="$MAC_CERT_P12_BASE64" CSC_KEY_PASSWORD="$MAC_CERT_PASSWORD"
           npm run dist:release:mac -- --publish never
           npm run dist:dev-app:mac-archive
         env:
@@ -162,9 +156,10 @@ jobs:
             export CSC_KEY_PASSWORD="${WINDOWS_CERT_PASSWORD:-}"
             echo "Windows code signing: using WINDOWS_CERT_PFX_BASE64"
           else
-            export CSC_IDENTITY_AUTO_DISCOVERY=false
-            echo "Windows code signing: no cert secrets — building unsigned"
+            echo "Missing Windows signing certificate" >&2
+            exit 1
           fi
+          : "${CSC_KEY_PASSWORD:?Missing Windows certificate password}"
           npm run dist:release:win -- --publish never
           npm run dist:dev-app:win -- --publish never
 
@@ -220,6 +215,8 @@ jobs:
       - name: Record artifact provenance
         shell: bash
         env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_SIGNER_THUMBPRINT: ${{ vars.WINDOWS_SIGNER_THUMBPRINT }}
           RELEASE_PLATFORM: ${{ matrix.platform }}
           RELEASE_TAG: ${{ needs.resolve-version.outputs.tag }}
           RELEASE_SOURCE_SHA: ${{ needs.resolve-version.outputs.source_sha }}
@@ -227,6 +224,25 @@ jobs:
           RELEASE_LOCK_SHA: ${{ needs.resolve-version.outputs.lock_sha }}
         run: node scripts/release-source.cjs manifest release-assets
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-${{ matrix.platform }}
+          path: release-assets/
+          if-no-files-found: error
+
+  publish:
+    needs: [resolve-version, build]
+    runs-on: ubuntu-latest
+    environment: production-signing
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: verified-*
+          path: release-assets
+          merge-multiple: true
       - name: Upload installers and provenance
         shell: bash
         env:

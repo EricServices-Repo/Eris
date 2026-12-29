@@ -1,7 +1,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
-const { execFileSync, spawnSync } = require('node:child_process')
+const { execFileSync } = require('node:child_process')
 const hash = (data) => crypto.createHash('sha256').update(data).digest('hex')
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
 function resolveSource(tagInput, readGit = git) {
@@ -112,39 +112,11 @@ async function manifest(dir) {
     assets.push({ name, bytes: fs.statSync(file).size, sha256: digest.digest('hex') })
   }
   if (!assets.length) throw new Error('No release assets')
-  let signing = 'unverified'
-  if (platform === 'mac') {
-    const result = spawnSync('codesign', ['-dv', '--verbose=4', 'dist/mac-arm64/Eris.app'], {
-      encoding: 'utf8'
-    })
-    const detail = (result.stdout || '') + (result.stderr || '')
-    if (result.status === 0) signing = /Signature=adhoc/.test(detail) ? 'ad-hoc' : 'signed'
-    else if (/not signed/.test(detail)) signing = 'unsigned'
-  } else {
-    const installer = assets.find((item) => /^Eris-\d.+setup\.exe$/.test(item.name))
-    if (installer) {
-      const result = spawnSync(
-        'powershell',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          '(Get-AuthenticodeSignature -LiteralPath $env:ERIS_SIGNING_FILE).Status.ToString()'
-        ],
-        {
-          encoding: 'utf8',
-          env: { ...process.env, ERIS_SIGNING_FILE: path.resolve(dir, installer.name) }
-        }
-      )
-      if (result.status === 0)
-        signing =
-          result.stdout.trim() === 'Valid'
-            ? 'signed'
-            : result.stdout.trim() === 'NotSigned'
-              ? 'unsigned'
-              : 'invalid'
-    }
+  const { verifyDistributable } = require('./verify-distributable.cjs')
+  for (const { name } of assets) {
+    if (/\.(exe|zip|dmg)$/.test(name)) verifyDistributable(path.resolve(dir, name))
   }
+  const signing = 'signed'
   fs.writeFileSync(
     path.join(dir, `release-provenance-${platform}.json`),
     JSON.stringify(
