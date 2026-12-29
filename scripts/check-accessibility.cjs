@@ -4,6 +4,11 @@ const { tmpdir } = require('node:os')
 const { join, resolve } = require('node:path')
 const profile = mkdtempSync(join(tmpdir(), 'eris-keyboard-check-'))
 app.setPath('userData', profile)
+// Chromium may still hold a cache lock on Windows. Preserve the assertion exit code.
+app.once('quit', () => {
+  try { rmSync(profile, { recursive: true, force: true }) }
+  catch (error) { console.warn('Temporary profile cleanup deferred:', error.code) }
+})
 app.setPath('appData', profile)
 app.commandLine.appendSwitch('password-store', 'basic')
 app.commandLine.appendSwitch('use-mock-keychain')
@@ -41,13 +46,14 @@ app.whenReady().then(async () => {
     )
     window.destroy()
     clearTimeout(timeout)
-    rmSync(profile, { recursive: true, force: true })
     app.exit(0)
   } catch (error) {
     console.error(error)
     clearTimeout(timeout)
     window.destroy()
-    rmSync(profile, { recursive: true, force: true })
     app.exit(1)
   }
+}).catch(error => {
+  console.error(error)
+  app.exit(1)
 })
