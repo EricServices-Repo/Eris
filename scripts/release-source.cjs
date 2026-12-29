@@ -65,7 +65,7 @@ function releaseAssetContract(platform, version) {
 /** Throws naming every missing and unexpected asset; the feed must name this version. */
 function verifyReleaseAssets(names, platform, version, readFeed = () => '') {
   const contract = releaseAssetContract(platform, version)
-  const present = new Set(names.filter((name) => !name.startsWith('release-provenance-')))
+  const present = new Set(names.filter((name) => name !== `release-provenance-${platform}.json`))
   const allowed = new Set([
     ...contract.required,
     ...contract.blockmapped.map((name) => `${name}.blockmap`)
@@ -89,13 +89,22 @@ function verifyReleaseAssets(names, platform, version, readFeed = () => '') {
     )
 }
 
+function releaseFiles(dir, platform, version) {
+  const files = fs.readdirSync(dir).sort()
+  for (const name of files) {
+    const stat = fs.lstatSync(path.join(dir, name))
+    if (!stat.isFile() || !stat.size || stat.nlink !== 1)
+      throw new Error('Expected a nonempty, unlinked release file: ' + name)
+  }
+  verifyReleaseAssets(files, platform, version, name => fs.readFileSync(path.join(dir, name), 'utf8'))
+  return files.filter(name => name !== `release-provenance-${platform}.json`)
+}
+
 async function manifest(dir) {
   const platform = process.env.RELEASE_PLATFORM
   if (!['mac', 'win'].includes(platform)) throw new Error('Invalid release platform')
   const version = String(process.env.RELEASE_TAG || '').replace(/^v/, '')
-  verifyReleaseAssets(fs.readdirSync(dir), platform, version, (name) =>
-    fs.readFileSync(path.join(dir, name), 'utf8')
-  )
+  const files = releaseFiles(dir, platform, version)
   const source = git('rev-parse', 'HEAD')
   if (source !== process.env.RELEASE_SOURCE_SHA || source !== process.env.RELEASE_TAG_SHA)
     throw new Error('Build source must match the resolved tag SHA')
@@ -103,10 +112,8 @@ async function manifest(dir) {
   if (lockSha !== process.env.RELEASE_LOCK_SHA)
     throw new Error('Build lockfile differs from resolved source')
   const assets = []
-  for (const name of fs.readdirSync(dir).sort()) {
-    if (name.startsWith('release-provenance-')) continue
+  for (const name of files) {
     const file = path.join(dir, name)
-    if (!fs.statSync(file).isFile()) continue
     const digest = crypto.createHash('sha256')
     for await (const chunk of fs.createReadStream(file)) digest.update(chunk)
     assets.push({ name, bytes: fs.statSync(file).size, sha256: digest.digest('hex') })
@@ -137,7 +144,7 @@ async function manifest(dir) {
     ) + '\n'
   )
 }
-module.exports = { resolveSource, manifest, releaseAssetContract, verifyReleaseAssets }
+module.exports = { resolveSource, manifest, releaseFiles, releaseAssetContract, verifyReleaseAssets }
 if (require.main === module) {
   if (process.argv[2] === 'manifest')
     manifest(process.argv[3]).catch((error) => {

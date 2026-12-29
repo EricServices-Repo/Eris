@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'fs'
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { createRequire } from 'module'
@@ -240,6 +240,23 @@ describe('release asset contract', () => {
     'latest.yml',
     'context-qualification-win.json'
   ]
+
+  it('rejects empty, non-file and foreign provenance entries before signing', () => {
+    const { releaseFiles } = createRequire(import.meta.url)('../scripts/release-source.cjs')
+    const dir = mkdtempSync(join(tmpdir(), 'eris-release-'))
+    try {
+      for (const name of win) writeFileSync(join(dir, name), name === 'latest.yml' ? feed('1.2.3')() : 'fixture')
+      const check = () => releaseFiles(dir, 'win', '1.2.3')
+      expect(check()).toEqual([...win].sort())
+      expect(() => verifyReleaseAssets([...win, 'release-provenance-mac.json'], 'win', '1.2.3', feed('1.2.3'))).toThrow(/unexpected/)
+      const installer = join(dir, win[0]!)
+      writeFileSync(installer, '')
+      expect(check).toThrow(/nonempty/)
+      rmSync(installer)
+      mkdirSync(installer)
+      expect(check).toThrow(/release file/)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
 
   it('accepts the exact platform assets, with optional blockmaps', () => {
     expect(() => verifyReleaseAssets(mac, 'mac', '1.2.3', feed('1.2.3'))).not.toThrow()
