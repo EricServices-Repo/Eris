@@ -949,6 +949,9 @@ export async function planChatTurn(options: {
     classModels = { primary: choice.model || undefined, fast: fast.model || choice.model || undefined }
     if (modelClass === 'fast' && fast.model) {
       chosenModel = fast.model
+      // A second capacity probe can succeed after the primary probe failed.
+      // Keep child roles on this eligible destination instead of rerunning Auto.
+      classModels.primary ||= fast.model
       if (fast.choice) {
         modelChoice = fast.choice
         modelBasis = fast.choice.basis
