@@ -1,7 +1,7 @@
 import { HydrationScheduler } from '../electron/main/services/context-hydration-scheduler'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'fs'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { copyFileSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 vi.mock('worker_threads', async () => ({
@@ -49,10 +49,22 @@ function save(id: string, count = 1001) {
 }
 const dispatchContextRequest = async (req: WorkspaceRequest) =>
   (await handleWorkspaceRequest({ ...req, dir: folder } as WorkspaceRequest)) as never
+// Replaying every schema migration for every case can exhaust the Windows hook
+// deadline. Copy only a cleanly closed empty database, never an active WAL.
+let template: string
+beforeAll(() => {
+  template = mkdtempSync(join(tmpdir(), 'eris-memory-template-'))
+  const empty = new ChatDatabase(template)
+  empty.close()
+})
+afterAll(() => {
+  if (template) rmSync(template, { recursive: true, force: true })
+})
 beforeEach(() => {
   contextMemoryStore.clear()
   contextMemoryStore.configure(settings().agent.contextMemory)
   folder = mkdtempSync(join(tmpdir(), 'eris-memory-'))
+  copyFileSync(join(template, 'chats.sqlite'), join(folder, 'chats.sqlite'))
   db = new ChatDatabase(folder)
   vi.mocked(workspaceRequest).mockImplementation(dispatchContextRequest)
 })
