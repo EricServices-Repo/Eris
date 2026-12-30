@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { codeChunks, bestRank } from '../electron/main/services/code-chunker'
-import { semanticCode } from '../electron/main/services/semantic-code'
+import { semanticCode, warmCodeChunks } from '../electron/main/services/semantic-code'
 
 it('preserves declarations, line ranges, overlap and content identities', () => {
   const first = 'function f() {\n  a()\n  b()\n  c()\n}'
@@ -37,4 +37,21 @@ it('returns current code only and never fetches from a provider', async () => {
     vi.unstubAllGlobals()
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+it('warms only eligible current chunks and stops when consent is withdrawn', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'eris-warm-'))
+  try {
+    writeFileSync(join(root, 'entry.ts'), 'function lookup() {}')
+    writeFileSync(join(root, '.env'), 'SECRET=x')
+    const score = vi.fn(async (_q: string, docs: string[]) => docs.map(() => 1))
+    const ac = new AbortController()
+    const run = (allowed: boolean) => warmCodeChunks(root, ['entry.ts', '.env', '../x.ts'], score, ac.signal, () => allowed)
+    await run(true)
+    expect(score.mock.calls[0]?.[1]).toEqual(['entry.ts\nfunction lookup() {}'])
+    await run(false)
+    ac.abort()
+    await run(true)
+    expect(score).toHaveBeenCalledTimes(1)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })

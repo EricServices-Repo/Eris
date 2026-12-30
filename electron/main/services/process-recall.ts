@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { ContextMemorySettings, ContextPage } from '../../../src/shared/context-memory'
 import type { ChatDatabase } from './chat-database'
 import { ContextMemoryStore } from './context-memory-store'
@@ -17,9 +18,11 @@ export type ProcessRecall = {
   projectRoot?: string | null
   tokens?: number
   explicitSearch?: boolean
+  semantic?: 'collect' | { digest: string; scores: number[] }
 }
 export type ProcessRanking = {
   result?: Selection
+  candidates?: { digest: string; documents: string[] }
   rss: number
   owned: number
 }
@@ -89,16 +92,29 @@ export class ProcessRecallStore {
       } finally { reservation.release() }
     }
     if (request.query === undefined || !store.has(key)) return metrics()
+    let candidates: ProcessRanking['candidates']
     const result = await store.select(key, request.query, {
       policy, projectRoot: request.projectRoot, excludeId: request.excludeId, tokens: request.tokens,
       queryExpansion: request.queryExpansion, coveredSourceIds: request.coveredSourceIds,
-      explicitSearch: request.explicitSearch
+      explicitSearch: request.explicitSearch,
+      semanticScores: request.semantic ? async (query, documents) => {
+        const digest = candidateDigest(key, header, query, documents)
+        if (request.semantic === 'collect') candidates = { digest, documents }
+        else if (request.semantic?.digest === digest && documents.length === request.semantic.scores.length &&
+          request.semantic.scores.every(Number.isFinite)) return request.semantic.scores
+        return null
+      } : undefined
     })
     const current = db.contextHeader(id)
     if (!current || !store.matchesSource(key, current) || current.controlsRevision !== header.controlsRevision) {
       store.clear(key)
       return metrics()
     }
-    return { ...metrics(), result }
+    return { ...metrics(), result, candidates }
   }
+}
+
+/** A ranking is valid only for this ordered, filtered source set and policy revision. */
+export function candidateDigest(key: string, header: unknown, query: string, documents: string[]) {
+  return createHash('sha256').update(JSON.stringify([key, header, query, documents])).digest('hex')
 }

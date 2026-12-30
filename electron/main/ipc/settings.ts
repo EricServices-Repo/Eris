@@ -1,3 +1,4 @@
+import { retainedSequence } from '../services/retained-sequence'
 import { clearCodeVectors } from '../services/cpu-search'
 import { credentialStore } from '../services/credential-store'
 import { configureContextTier } from '../services/context-tier-budget'
@@ -31,6 +32,7 @@ export function registerSettingsIpc(): void {
   ipcMain.handle('settings:getResolved', () => getResolvedSettings(appState.currentWorkspace))
   ipcMain.handle('settings:set', async (_e, scope: SettingsScope, patch: SettingsPatch) => {
     const next = setSettings(scope, patch, appState.currentWorkspace)
+    retainedSequence.invalidate()
     configureContextTier()
     if (scope === 'user' && patch.intelligence?.cacheCodeVectors === false) await clearCodeVectors()
     if (patch.mcp) refreshIntelligence()
@@ -42,6 +44,7 @@ export function registerSettingsIpc(): void {
     const next = resetSettingKey(scope, pathKeys, appState.currentWorkspace)
     if (scope === 'user' && pathKeys[0] === 'intelligence' && (!pathKeys[1] || pathKeys[1] === 'cacheCodeVectors'))
       await clearCodeVectors()
+    retainedSequence.invalidate()
     configureContextTier()
     configureLogger(next)
     return next

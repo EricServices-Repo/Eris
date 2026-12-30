@@ -9,7 +9,7 @@ private build, rotate the certificate, password and pin together, and confirm th
 team still matches. Revoke compromised credentials and suspend releases during rotation.
 
 Local development packages (including unsigned builds) must stay outside production feeds.
-CI checks both installers for Authenticode validity, signer and timestamp. It checks the
+CI checks both installers for Authenticode validity, the pinned signer thumbprint, current certificate validity, code-signing usage and timestamp. It checks the
 app inside each Mac ZIP and mounted DMG for Developer ID, team, hardened runtime,
 entitlements, timestamp, stapling and Gatekeeper acceptance. Before rollout, download
 the quarantined Mac artifacts on a clean machine and install and launch on Windows as a

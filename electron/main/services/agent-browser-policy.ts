@@ -3,7 +3,13 @@ export function previewOrigin(raw: string, managed: string[]) {
   const url = new URL(raw)
   if (url.username || url.password) throw new Error('Preview URLs cannot contain credentials')
   if (url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname) &&
-    managed.some((origin) => new URL(origin).port === url.port && url.port !== '')) {
+    managed.some((origin) => {
+      try {
+        const owned = new URL(origin)
+        return owned.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(owned.hostname) &&
+          !owned.username && !owned.password && owned.port === url.port && url.port !== ''
+      } catch { return false }
+    })) {
     url.hostname = '127.0.0.1'
     return { url: url.href, origin: url.origin, approval: false }
   }

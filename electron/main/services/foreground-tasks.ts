@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { isAbsolute, relative, sep } from 'node:path'
 import { runWithChatActivity } from './chat-activity'
 import { chatPublisher, type ChatEventTarget } from './chat-events'
@@ -36,7 +37,7 @@ export class ForegroundTasks {
   private cap = 1
   private closing = false
   /** Stopped tasks that overran the grace period and still run in the background. */
-  private detached = new Set<string>()
+  private detached = new Map<string, Lane>()
   constructor(
     private observe?: (state: QueueState) => void,
     private phase?: (id: string, event: TaskPhaseEvent, owner: unknown) => void,
@@ -50,7 +51,11 @@ export class ForegroundTasks {
       if (task.running || task.controller.signal.aborted) continue
       // Preserve FIFO for conflicting lanes so a stream of readers cannot starve a writer.
       const blocker = [...running, ...waiting].find(([, other]) => conflicts(task.lane, other.lane))
-      const blockedBy = blocker?.[0] ?? (running.length >= this.cap ? running[0]![0] : null)
+      // Cancellation releases the global slot. A still-running writer keeps only
+      // its checkout fence until its final filesystem operation settles.
+      const draining = [...this.detached].find(([, lane]) =>
+        lane.root && !lane.readOnly && conflicts(lane, task.lane))
+      const blockedBy = blocker?.[0] ?? draining?.[0] ?? (running.length >= this.cap ? running[0]![0] : null)
       if (!blockedBy) {
         task.running = true
         running.push([id, task])
@@ -80,6 +85,10 @@ export class ForegroundTasks {
     if (lane && Number.isInteger(lane.limit)) this.cap = Math.max(1, Math.min(8, lane.limit))
     let admit!: () => void
     const ready = new Promise<void>((resolve) => { admit = resolve })
+    if (lane?.root) {
+      try { lane = { ...lane, root: realpathSync.native(lane.root) } }
+      catch { /* A missing root still participates in lexical conflict checks. */ }
+    }
     this.tasks.set(id, {
       controller, owner, running: false, admit,
       lane: lane ?? { root: null, thread: null, readOnly: false }
@@ -132,10 +141,13 @@ export class ForegroundTasks {
       const first = await Promise.race([settled, overrun])
       if (first !== 'overrun') return first.value
       // Stopped but not returned. Let the next task start; keep watching this one.
-      this.detached.add(id)
+      this.detached.set(id, this.tasks.get(id)!.lane)
       // Both promises may still reject; they must not become unhandled rejections.
       void settled.catch(() => undefined)
-      void outcome.catch(() => undefined).finally(() => this.detached.delete(id))
+      void outcome.catch(() => undefined).finally(() => {
+        this.detached.delete(id)
+        this.schedule()
+      })
       try {
         this.options.onDetached?.(id)
       } catch {

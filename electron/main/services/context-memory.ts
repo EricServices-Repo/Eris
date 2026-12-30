@@ -51,7 +51,7 @@ let processUsage: { rss: number; owned: number; at: number } | undefined
 export function lastMemoryProcessSample() {
   return remoteTier && processUsage ? { ...processUsage } : undefined
 }
-const largeProfile = () => process.type === 'browser' && contextMemoryStore.config.maxMemoryMiB > 1024
+const usesMemoryProcess = () => process.type === 'browser' && contextMemoryStore.config.maxMemoryMiB >= 64
 function releaseProcessTier(key?: string) {
   if (!remoteTier) return
   processUsage = undefined
@@ -63,15 +63,16 @@ function releaseProcessTier(key?: string) {
 }
 function processBudget() {
   const profile = contextMemoryStore.config
-  if (!largeProfile() || !profile.enabled) {
+  if (!usesMemoryProcess() || !profile.enabled) {
     releaseProcessTier()
     return null
   }
-  const available = Math.floor(contextMemoryStore.ledger.envelopeBytes / 1024 ** 2) - 64
+  const envelope = Math.floor(contextMemoryStore.ledger.envelopeBytes / 1024 ** 2)
+  const available = envelope - Math.min(64, Math.max(16, Math.floor(envelope / 4)))
   if (remoteTier && remoteTier.bytes !== available * 1024 ** 2) releaseProcessTier()
-  if (available < profile.maxThreadMiB + 32) return null
+  if (available < 32) return null
   remoteTier ??= contextMemoryStore.reserve('process-tier', available * 1024 ** 2)
-  return remoteTier ? { ...profile, maxMemoryMiB: available } : null
+  return remoteTier ? { ...profile, maxMemoryMiB: available, maxThreadMiB: Math.min(profile.maxThreadMiB, available - 12) } : null
 }
 const pending = new Map<string, SharedHydration>()
 const scheduler = new HydrationScheduler()
@@ -145,7 +146,7 @@ export async function warmConversationMemory(
   if (refreshContextMemoryPressure().pressure === 'critical') return
   signal?.throwIfAborted()
   const budget = processBudget()
-  if (largeProfile() && !budget) return
+  if (usesMemoryProcess() && !budget) return
   if (budget) {
     await abortable(workspaceRequest({
       type: 'context-rank', dir: dir(root), id, key, budget,
@@ -478,18 +479,32 @@ export async function conversationContext(
     configureContextTier()
     const processPolicy = processBudget()
     let result: Awaited<ReturnType<ContextMemoryStore['select']>>
-    if (largeProfile() && policy.enabled && contextMemoryStore.config.enabled && !processPolicy)
+    if (usesMemoryProcess() && policy.enabled && contextMemoryStore.config.enabled && !processPolicy)
       return attachExpansion(await recallWithoutRam(root, id, query, policy, { ...options, signal }))
     if (processPolicy && policy.enabled) {
       const evidenceToken = contextMemoryStore.revocationToken(key)
       const reservation = remoteTier
-      const response = await abortable(workspaceRequest({
+      const selection: import('./process-recall').ProcessRecall = {
         type: 'context-rank', dir: dir(root), id, key, budget: processPolicy,
         policy: { ...policy, maxThreadMiB: namespaceThreadMiB(policy) },
         query: query.slice(0, 8192), queryExpansion: options.queryExpansion?.slice(0, 1024),
         projectRoot: options.projectRoot, excludeId: options.excludeId, tokens: options.tokens,
-        coveredSourceIds: options.coveredSourceIds?.slice(-4096), explicitSearch: options.explicitSearch
-      }), [signal]).catch(() => null)
+        coveredSourceIds: options.coveredSourceIds?.slice(-4096), explicitSearch: options.explicitSearch,
+        semantic: options.explicitSearch && settings.intelligence.cpuSemanticSearch ? 'collect' : undefined
+      }
+      const rank = () => abortable(workspaceRequest(selection), [signal]).catch(() => null)
+      let response = await rank()
+      signal.throwIfAborted()
+      if (response?.candidates && reservation === remoteTier &&
+          contextMemoryStore.revocationToken(key) === evidenceToken) {
+        const { documents, digest } = response.candidates
+        const scores = await scoreDocuments(query, documents, signal)
+        signal.throwIfAborted()
+        if (scores && reservation === remoteTier && contextMemoryStore.revocationToken(key) === evidenceToken) {
+          selection.semantic = { digest, scores }
+          response = await rank()
+        }
+      }
       signal.throwIfAborted()
       if (reservation !== remoteTier || contextMemoryStore.revocationToken(key) !== evidenceToken)
         return contextMemoryStore.unavailable(key, 'Conversation changed during selection.', false)

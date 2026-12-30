@@ -1,3 +1,4 @@
+import { candidateDigest } from '../electron/main/services/process-recall'
 import { describe, expect, it } from 'vitest'
 import {
   bestRankFusion,
@@ -60,4 +61,11 @@ describe('embedding recall gain measurement (#234)', () => {
     for (const id of report.paraphrased.lexical.misses)
       expect(report.paraphrased.hybrid!.misses).toContain(id)
   })
+})
+
+it('rejects stale CPU scores after a selection, scope, or revocation change', () => {
+  const score = candidateDigest('a', { controlsRevision: 1 }, 'query', ['one', 'two'])
+  expect(candidateDigest('a', { controlsRevision: 2 }, 'query', ['one', 'two'])).not.toBe(score)
+  expect(candidateDigest('b', { controlsRevision: 1 }, 'query', ['one', 'two'])).not.toBe(score)
+  expect(candidateDigest('a', { controlsRevision: 1 }, 'query', ['two', 'one'])).not.toBe(score)
 })

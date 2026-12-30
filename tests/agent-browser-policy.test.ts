@@ -39,3 +39,8 @@ it('attributes only explicit local visible-text requirements without storing pag
   expect(previewCheckSummary(previewCheck(request, 3, 'Contact us', false))).toContain('failed')
   expect(previewCheckSummary(previewCheck(request, 3, 'Other', true))).toContain('Agent-selected')
 })
+
+it('does not treat a remote server on the same port as a managed localhost preview', () => {
+  for (const owner of ['http://example.org:5180', 'http://user@localhost:5180', 'not a URL'])
+    expect(() => previewOrigin('http://localhost:5180', [owner])).toThrow()
+})

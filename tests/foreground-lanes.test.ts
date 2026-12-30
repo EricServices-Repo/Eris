@@ -87,3 +87,21 @@ describe('parallel foreground admission', () => {
     await b
   })
 })
+
+it('retains the checkout fence during slow writer cancellation but frees other work', async () => {
+  const queue = new ForegroundTasks(undefined, undefined, { stopGraceMs: 1 })
+  const lane = { root: 'repo', thread: 'a', readOnly: false, limit: 1 }
+  let finish!: () => void
+  const writer = queue.run('a', queue, () => new Promise<void>(resolve => { finish = resolve }), lane)
+  await tick()
+  const order: string[] = []
+  const next = queue.run('b', queue, async () => order.push('b'), { ...lane, root: 'repo/sub', thread: 'b' })
+  const other = queue.run('c', queue, async () => order.push('c'), { ...lane, root: 'elsewhere', thread: 'c' })
+  queue.stop('a', queue)
+  await expect(writer).rejects.toMatchObject({ name: 'AbortError' })
+  await other
+  expect(order).toEqual(['c'])
+  finish()
+  await next
+  expect(order).toEqual(['c', 'b'])
+})

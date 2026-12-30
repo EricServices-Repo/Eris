@@ -1,3 +1,4 @@
+import { providerInfill } from '../electron/main/services/provider-infill'
 import { typedRemainder, infillStops, completionInsertion, completionWindow } from '../src/shared/inline-completion'
 import * as settingsService from '../electron/main/services/settings'
 import { describe, it, expect, vi, afterEach } from 'vitest'
@@ -312,4 +313,23 @@ it('reuses a typed prefix only in matching file, model and suffix context', () =
   expect(typedRemainder(old, current)).toBe('bc')
   for (const change of [{ suffix: ')' }, { path: 'q' }, { prefix: 'a' }, { modelRef: 'auto' }, { offset: 2400 }])
     expect(typedRemainder(old, { ...current, ...change })).toBeUndefined()
+})
+
+it.each([true, false])('uses provider suffix infill without shipping chat history (Ollama %s)', async ollama => {
+  const { vi } = await import('vitest')
+  const fetcher = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json(ollama ? { response: 'sum)' } : { choices: [{ text: 'sum)' }] }))
+  vi.stubGlobal('fetch', fetcher)
+  try {
+    const text = await providerInfill({ baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5-coder',
+      apiKey: null, ollama, context: 4096, prefix: 'return (', suffix: ')' })
+    expect(completionInsertion(text, ')')).toBe('sum')
+    const [url, init] = fetcher.mock.calls[0]!
+    expect(url).toBe('http://localhost:11434' + (ollama ? '/api/generate' : '/v1/completions'))
+    expect(init.redirect).toBe('error')
+    const body = JSON.parse(String(init.body))
+    expect(body).toMatchObject({ prompt: 'return (', suffix: ')', stream: false })
+    expect(body.messages).toBeUndefined()
+    expect(ollama ? body.options.num_predict : body.max_tokens).toBe(96)
+  } finally { vi.unstubAllGlobals() }
 })

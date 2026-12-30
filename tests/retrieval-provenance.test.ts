@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { HASH_EMBEDDING_SPACE, sameEmbeddingSpace } from '../src/shared/embedding-space'
 import { getDefaults } from '../electron/main/services/settings'
-import { embedText } from '../electron/main/services/embeddings'
+import { embedText, rankProviderChunks } from '../electron/main/services/embeddings'
 import {
   scanWorkspaceIndex,
   patchWorkspaceIndex
@@ -210,4 +210,25 @@ it('refreshes line ranges, changed text and ignore decisions even on a ranking c
     invalidateWorkspaceSearchCache(root)
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+it('gates provider chunks, rechecks consent per transfer and rejects changed dimensions', async () => {
+  const config = settings()
+  config.agent.routing.workspaceLocalOnly = false
+  let allowed = true
+  const score = () => rankProviderChunks('query', ['source'], config, () => null, () => allowed)
+  const fetcher = vi.fn(async () => Response.json({ data: [{ embedding: [1, 0] }] }))
+  vi.stubGlobal('fetch', fetcher)
+  expect(await score()).toBeNull()
+  expect(fetcher).not.toHaveBeenCalled()
+  config.intelligence.remoteEmbeddingPolicy = 'workspace-content'
+  expect(await score()).toMatchObject({ space: { model: 'embed-test', dimensions: 2 }, scores: [1] })
+  fetcher.mockResolvedValueOnce(Response.json({ data: [{ embedding: [1, 0, 0] }] }))
+  expect(await score()).toBeNull()
+  fetcher.mockImplementationOnce(async () => {
+    allowed = false
+    return Response.json({ data: [{ embedding: [1, 0] }] })
+  })
+  expect(await score()).toBeNull()
+  expect(fetcher).toHaveBeenCalledTimes(5)
 })

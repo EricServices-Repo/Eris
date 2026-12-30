@@ -314,6 +314,8 @@ export function registerChatsIpc(): void {
       dir: workspaceChatsDir(root),
       id: threadId
     })
+    if (factWorkspace(event).workspaceId !== workspaceId)
+      throw new Error('The workspace changed. Open the memory inspector again.')
     const pin = controls.pinned.find((item) => item.id === pinId)
     if (!pin) throw new Error('Only a pinned note can become a project fact')
     return promoteProjectFact({ workspaceId, threadId, pin, supersedes })

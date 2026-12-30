@@ -1,9 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 
-type Message = { role: string; content?: unknown }
+type Message = { role: string; content?: unknown; historical?: boolean }
 const digest = (messages: readonly Message[]) => {
   const hash = createHash('sha256')
-  for (const message of messages) hash.update(JSON.stringify([message.role, message.content]))
+  // The compiler adds this marker when a current message becomes history.
+  // It is not part of the native prompt, unlike names and tool metadata.
+  for (const { historical: _historical, ...message } of messages) hash.update(JSON.stringify(message))
   return hash.digest('hex')
 }
 
@@ -44,6 +46,10 @@ export class RetainedSequence {
       if (!reuse) idle.release(idle.key)
     }
     const slot: Slot = { namespace, identity, release, key: reuse ? idle.key : 'thread:' + randomUUID() }
+    // Freeze the admitted prefix before a caller can trim or mutate its transcript.
+    const prefix = digest(history)
+    for (const pending of this.inFlight)
+      if (pending.namespace === namespace) this.inFlight.delete(pending)
     this.inFlight.add(slot)
     let ended = false
     return {
@@ -52,7 +58,7 @@ export class RetainedSequence {
       finish: (request: string, answer?: string) => {
         if (ended) return
         ended = true
-        if (!this.inFlight.delete(slot) || !answer?.trim()) {
+        if (!this.inFlight.delete(slot) || !answer?.trim() || digest(history) !== prefix) {
           release(slot.key)
           return
         }

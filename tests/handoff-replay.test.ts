@@ -141,7 +141,7 @@ import { emptyMemoryControls, type MemoryPrompt } from '../src/shared/context-me
 import type { AppSettings } from '../src/shared/settings-schema'
 import type { TaskContract } from '../src/shared/task-contract'
 import {
-  evaluateHandoffReplay,
+  evaluateHandoffReplay, handoffSummary,
   HANDOFF_REPLAY_FAMILIES,
   type HandoffReplayReport,
   type HandoffReplayRow
@@ -676,8 +676,12 @@ describe('handoff replay report', () => {
       }
     }
     expect(evaluateHandoffReplay(captured)).toEqual([])
+    const summary = handoffSummary(captured)
+    expect(summary.failures).toEqual([])
+    expect(summary.children).toBe(summary.completed + summary.failed + summary.stopped + summary.blocked)
+    expect(handoffSummary({ ...captured, rows: [...rows, rows[0]!] }).failures).toContain('Duplicate replay row')
     const out = join(__dirname, '../out/qualification')
     mkdirSync(out, { recursive: true })
-    writeFileSync(join(out, 'handoff-replay.json'), JSON.stringify(captured, null, 2))
+    writeFileSync(join(out, 'handoff-replay.json'), JSON.stringify({ ...captured, summary }, null, 2))
   })
 })

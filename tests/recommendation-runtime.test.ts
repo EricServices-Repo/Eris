@@ -306,7 +306,11 @@ describe('production signing policy', () => {
   const { checkWindows, checkMac } = createRequire(import.meta.url)('../scripts/verify-distributable.cjs')
   it('requires a trusted timestamped signature from the pinned Windows signer', () => {
     const thumbprint = 'A'.repeat(40)
-    const valid = { status: 'Valid', timestamp: true, thumbprint }
+    const valid = { status: 'Valid', timestamp: true, thumbprint,
+      notBefore: Date.now() - 1000, notAfter: Date.now() + 60000, codeSigning: true }
+    for (const change of [{ notBefore: valid.notAfter }, { notAfter: valid.notBefore },
+      { notAfter: undefined }, { codeSigning: false }, { timestamp: 'false' }])
+      expect(() => checkWindows({ ...valid, ...change }, thumbprint)).toThrow()
     expect(() => checkWindows(valid, thumbprint)).not.toThrow()
     for (const change of [{ timestamp: false }, { status: 'NotSigned' }, { thumbprint: 'B'.repeat(40) }])
       expect(() => checkWindows({ ...valid, ...change }, thumbprint)).toThrow()
@@ -325,6 +329,7 @@ describe('production signing policy', () => {
       checkMac(lines.join('\n'), team, rights, required)
     expect(() => check(detail, required)).not.toThrow()
     for (const line of detail) expect(() => check(detail.filter(l => l !== line), required)).toThrow()
+    expect(() => check([...detail.slice(0, 2), 'Timestamp=none', detail[3]!], required)).toThrow()
     expect(() => check(detail, {})).toThrow()
     expect(() => check(detail, { ...required, 'com.apple.security.get-task-allow': true })).toThrow()
   })

@@ -102,3 +102,13 @@ The 22 manually labeled prompts in `tests/task-meaning.test.ts` include 13 edit 
 | Warm after guards | 22/22 | 0/22 | 0/9 | 0/13 |
 
 One answer bypassed inference. Raw Qwen proposed edits on all 21 remaining prompts, including all 8 answer cases sent to it. These are small regression fixtures. They do not estimate general language accuracy. To reproduce, set `ERIS_RESOLVER_CAPTURE=1` for the task-meaning test and then the existing local worker script. Unset it and run the test again with `ERIS_RESOLVER_REPLAY=node_modules/eris-resolver-output.json`. The scripted reasoning-only case exercises the reported follow-up. The original macOS DeepSeek-R1 14B environment was unavailable.
+
+## Follow-up after PR #688
+
+- #228, #233 and #234. The memory utility can rerank eligible excerpts with local CPU search. Retained sequences require matching request metadata and settings. Saved KV state remains a benchmark experiment. See [local qualification](LOCAL-QUALIFICATION.md).
+- #267. Run the handoff replay test and import out/qualification/handoff-replay.json in Eris-Dev. The report tracks scripted dispatch and child outcomes. It does not certify live model behavior.
+- #316 and #328. See the [signing procedure](SIGNING.md) and [project fact controls](CONTEXT-MEMORY.md). Platform acceptance remains separate.
+- #581. A canceled writer holds its checkout lock until it finishes unwinding. Independent work can start after the grace period.
+- #582. Supported coder families can use suffix completions on their configured connection. This sends the prefix and suffix to that endpoint.
+- #583. With CPU search and code vector caching enabled, opening a workspace or saving a file schedules local indexing. Foreground chat can interrupt indexing. Provider search needs separate disclosure permission.
+- #584. Use the preview menu to share one frame with a local vision model. Taking over or navigating clears pending frames. Frame capture is opt-in and limited to managed previews.
