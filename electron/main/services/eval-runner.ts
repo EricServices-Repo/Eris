@@ -76,17 +76,27 @@ function snapshotFiles(root: string, files: Record<string, string>): Record<stri
 }
 
 /** Regular files under `root`; symlinks are never followed out of the sandbox. */
-export function snapshotWorkspace(root: string): Record<string, string> {
-  const out: Record<string, string> = {}
+export function snapshotWorkspace(root: string, strict = false): Record<string, string> {
+  const out: Record<string, string> = Object.create(null)
+  let bytes = 0
+  let entries = 0
   const walk = (dir: string, prefix = ''): void => {
     for (const name of readdirSync(dir)) {
       if (name === '.eris' || name === 'node_modules' || name === '.git') continue
       const abs = join(dir, name)
       const rel = prefix ? `${prefix}/${name}` : name
       const stat = lstatSync(abs)
+      // A partial snapshot cannot prove "no changes" or an exact edit set.
+      if (strict && (++entries > 10000 || !stat.isDirectory() &&
+          (!stat.isFile() || stat.size > 1024 * 1024 || (bytes += stat.size) > 32 * 1024 ** 2)))
+        throw new Error('Incomplete workspace evidence at ' + rel)
       if (stat.isSymbolicLink()) continue
       if (stat.isDirectory()) walk(abs, rel)
-      else if (stat.isFile() && stat.size <= 1024 * 1024) out[rel] = readFileSync(abs, 'utf8')
+      else if (stat.isFile() && stat.size <= 1024 * 1024) {
+        out[rel] = strict
+          ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(abs))
+          : readFileSync(abs, 'utf8')
+      }
     }
   }
   walk(root)
@@ -105,7 +115,7 @@ type EvalContext = {
 }
 
 function changedWorkspaceFiles(workspacePath: string, before: Record<string, string>): string[] {
-  const after = snapshotWorkspace(workspacePath)
+  const after = snapshotWorkspace(workspacePath, true)
   return [...new Set([...Object.keys(before), ...Object.keys(after)])]
     .filter((path) => before[path] !== after[path])
     .sort()
@@ -451,7 +461,9 @@ export async function runEvalTask(options: {
     try {
       materializeEvalTask(options.task, dest)
       snapshot = snapshotFiles(dest, options.task.files)
-      beforeWorkspace = snapshotWorkspace(dest)
+      const checksChanges = options.task.checks.some(check =>
+        ['changed_files', 'has_changes', 'no_changes'].includes(check.type))
+      beforeWorkspace = snapshotWorkspace(dest, checksChanges)
     } catch (err) {
       if (!(err instanceof SandboxPathError)) throw err
       return result({
@@ -515,7 +527,7 @@ export async function runEvalTask(options: {
     )
     const late = deadline.stopReason()
     if (late) return stopped(late)
-    const ok = checks.every((c) => c.ok)
+    const ok = checks.length > 0 && checks.length === options.task.checks.length && checks.every((c) => c.ok)
     return result({
       ok,
       checks,
@@ -565,9 +577,9 @@ export async function runEvalSuite(
       for (let i = 0; i < repeats; i++) jobs.push({ task, source, model })
     }
   }
-  onProgress?.({ type: 'start', batchId, total: jobs.length })
   const results: EvalResult[] = []
   try {
+    onProgress?.({ type: 'start', batchId, total: jobs.length })
     for (let i = 0; i < jobs.length; i++) {
       if (ac.signal.aborted) break
       const job = jobs[i]!
