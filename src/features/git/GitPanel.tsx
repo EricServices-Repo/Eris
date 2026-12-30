@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 export interface GitStatusEntry {
+  previousPath?: string
   path: string
   index: string
   worktree: string
@@ -35,6 +36,10 @@ export function GitPanel({
 }: Props) {
   const [status, setStatus] = useState<GitStatusResult | null>(null)
   const [github, setGithub] = useState<GithubStatus | null>(null)
+  const [hunks, setHunks] = useState<
+    Array<{ path: string; staged: boolean; id: string; text: string }>
+  >([])
+  const [review, setReview] = useState<{ staged: string; all?: string }>()
   const [diff, setDiff] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -62,6 +67,7 @@ export function GitPanel({
         window.ide.githubStatus(),
         window.ide.gitBranches()
       ])
+      setHunks([])
       setStatus(s)
       setGithub(gh)
       if (gh.repository) setRepoInput(gh.repository)
@@ -71,6 +77,7 @@ export function GitPanel({
       }
       if (!s.ok) setError(s.error || 'Git unavailable')
       const d = await window.ide.gitDiff()
+      setReview(d.review)
       setDiff(d.ok ? d.diff : d.error || '')
       if (gh.linked && gh.hasToken) {
         const prs = await window.ide.githubListPullRequests()
@@ -211,18 +218,13 @@ export function GitPanel({
       {showLinkForm && (
         <div className="github-link-inline">
           <p className="model-conn-hint" style={{ marginTop: 0 }}>
-            Link this workspace to a GitHub repository. Saves to{' '}
-            <code>.eris/settings.json</code> and sets the git remote (runs{' '}
-            <code>git init</code> if needed).
+            Link this workspace to a GitHub repository. Saves to <code>.eris/settings.json</code>{' '}
+            and sets the git remote (runs <code>git init</code> if needed).
           </p>
           {!github?.hasToken && (
             <p className="model-conn-hint">
               Optional: add a personal access token in{' '}
-              <button
-                type="button"
-                className="linkish"
-                onClick={() => onOpenGithubSettings?.()}
-              >
+              <button type="button" className="linkish" onClick={() => onOpenGithubSettings?.()}>
                 GitHub settings
               </button>{' '}
               for push/pull and creating repos.
@@ -466,7 +468,9 @@ export function GitPanel({
                     })
                     if (!r.ok) setError(r.error || 'Create PR failed')
                     else {
-                      setInfo(r.htmlUrl ? `PR #${r.number}: ${r.htmlUrl}` : `PR #${r.number} created`)
+                      setInfo(
+                        r.htmlUrl ? `PR #${r.number}: ${r.htmlUrl}` : `PR #${r.number} created`
+                      )
                       setPrTitle('')
                       if (r.htmlUrl) void window.ide.githubOpen('prs')
                     }
@@ -505,35 +509,146 @@ export function GitPanel({
             <div className="chat-empty">No changes</div>
           ) : (
             status!.entries.map((e) => (
-              <button
-                key={e.path}
-                type="button"
-                className="git-file"
-                onClick={() => onOpenPath(e.path)}
-              >
-                <span className="diff-op">{e.status}</span>
-                <span>{e.path}</span>
-              </button>
+              <div key={e.path} className="git-file">
+                <button type="button" onClick={() => onOpenPath(e.path)}>
+                  <span className="diff-op">
+                    {e.index}
+                    {e.worktree}
+                  </span>
+                  {e.previousPath && e.previousPath + ' → '}
+                  {e.path}
+                </button>
+                {(e.worktree === 'M' || e.index === 'M') && (
+                  <button
+                    disabled={busy}
+                    type="button"
+                    onClick={async () => {
+                      setBusy(true)
+                      try {
+                        const sections = await Promise.all(
+                          [true, false].map(async (staged) =>
+                            (await window.ide.gitHunks(e.path, staged)).map((h) => ({
+                              ...h,
+                              path: e.path,
+                              staged
+                            }))
+                          )
+                        )
+                        setHunks(sections.flat())
+                        setError(
+                          sections.flat().length
+                            ? null
+                            : 'This file supports whole-file staging only.'
+                        )
+                      } catch (error) {
+                        setError(String(error))
+                      } finally {
+                        setBusy(false)
+                      }
+                    }}
+                  >
+                    Review hunks
+                  </button>
+                )}
+                {e.worktree !== ' ' && (
+                  <button
+                    disabled={busy}
+                    type="button"
+                    onClick={async () => {
+                      const result = await window.ide.gitStage([e.path])
+                      if (result.ok) await refresh()
+                      else setError(result.error || 'Stage failed')
+                    }}
+                  >
+                    Stage file
+                  </button>
+                )}
+                {![' ', '?'].includes(e.index) && (
+                  <button
+                    disabled={busy}
+                    type="button"
+                    onClick={async () => {
+                      const result = await window.ide.gitUnstage(
+                        e.index === 'R' && e.previousPath ? [e.previousPath, e.path] : [e.path]
+                      )
+                      if (result.ok) await refresh()
+                      else setError(result.error || 'Unstage failed')
+                    }}
+                  >
+                    Unstage
+                  </button>
+                )}
+              </div>
             ))
           )}
         </div>
-        <pre className="git-diff">{diff || '(select refresh)'}</pre>
+        {hunks.length ? (
+          <div className="git-diff">
+            <button type="button" onClick={() => setHunks([])}>
+              All changes
+            </button>
+            {hunks.map((h) => (
+              <section key={h.id}>
+                <strong>
+                  {h.path} · {h.staged ? 'Staged' : 'Unstaged'}
+                </strong>
+                <pre>{h.text}</pre>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true)
+                    try {
+                      const result = await window.ide.gitStageHunk(h.path, h.staged, h.id)
+                      if (!result.ok) setError(result.error || 'Index changed')
+                      else await refresh()
+                    } catch (error) {
+                      setError(String(error))
+                    } finally {
+                      setBusy(false)
+                    }
+                  }}
+                >
+                  {h.staged ? 'Unstage hunk' : 'Stage hunk'}
+                </button>
+              </section>
+            ))}
+          </div>
+        ) : (
+          <pre className="git-diff">{diff || '(select refresh)'}</pre>
+        )}
       </div>
       <form
         className="git-commit-row"
         onSubmit={(e) => {
           e.preventDefault()
+          const all = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'all'
           void (async () => {
             if (!message.trim() || !status?.entries.length) return
             setBusy(true)
             try {
-              const paths = status.entries.map((x) => x.path)
-              const staged = await window.ide.gitStage(paths)
-              if (!staged.ok) {
-                setError(staged.error || 'Stage failed')
+              if (all) {
+                const paths = status.entries.filter((x) => x.worktree !== ' ').map((x) => x.path)
+                if (
+                  paths.length &&
+                  status.entries.some(
+                    (x) => x.index !== ' ' && x.index !== '?' && x.worktree !== ' '
+                  ) &&
+                  !window.confirm(
+                    'Commit all replaces partially staged content with the full working files. Continue?'
+                  )
+                )
+                  return
+              }
+              const mode = all ? 'all' : 'staged'
+              const token = review?.[mode]
+              if (!token) {
+                setError(
+                  'Refresh and review the diff first. Stage files outside the preview limits separately.'
+                )
                 return
               }
-              const committed = await window.ide.gitCommit(message.trim())
+              const committed = await window.ide.gitCommit(message.trim(), mode, token)
               if (!committed.ok) {
                 setError(committed.error || 'Commit failed')
                 return
@@ -554,6 +669,15 @@ export function GitPanel({
         />
         <button
           type="submit"
+          disabled={
+            busy || !message.trim() || !status?.entries.some((x) => ![' ', '?'].includes(x.index))
+          }
+        >
+          Commit staged
+        </button>
+        <button
+          type="submit"
+          value="all"
           className="btn btn-primary"
           disabled={busy || !message.trim() || !status?.entries.length}
         >

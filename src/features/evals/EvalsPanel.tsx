@@ -24,6 +24,7 @@ export function EvalsPanel({ open, models, defaultModel, onClose }: Props) {
   const [board, setBoard] = useState<EvalScoreboard | null>(null)
   const [selected, setSelected] = useState<string[]>([])
   const [model, setModel] = useState(defaultModel)
+  const [resume, setResume] = useState(false)
   const [repeats, setRepeats] = useState(1)
   const [running, setRunning] = useState(false)
   const [status, setStatus] = useState('')
@@ -71,7 +72,9 @@ export function EvalsPanel({ open, models, defaultModel, onClose }: Props) {
         setStatus(`${evt.result.taskId} ${evt.result.ok ? 'passed' : 'failed'}`)
       else if (evt.type === 'done') {
         setRunning(false)
-        setStatus(`${evt.passed}/${evt.total} passed${evt.cancelled ? ' (cancelled)' : ''}`)
+        setStatus(
+          `${evt.passed}/${evt.total} passed · ${evt.invalid ?? 0} invalid · ${evt.total - (evt.completed ?? evt.total)} unfinished${evt.cancelled ? ' (cancelled)' : ''}`
+        )
         void refresh()
       }
     })
@@ -278,6 +281,25 @@ export function EvalsPanel({ open, models, defaultModel, onClose }: Props) {
             style={{ width: 48, marginLeft: 6 }}
           />
         </label>
+        <label>
+          <input
+            type="checkbox"
+            disabled={running}
+            checked={resume}
+            onChange={(e) => setResume(e.target.checked)}
+          />{' '}
+          Resume unfinished batch
+        </label>
+        {board?.batch && (
+          <p role="status">
+            Last batch · {board.batch.started}/{board.batch.planned} started ·{' '}
+            {board.batch.planned - board.batch.started} unstarted · {board.batch.counts.passed}{' '}
+            passed · {board.batch.counts.failed} failed · {board.batch.counts.invalid} invalid ·{' '}
+            {board.batch.counts.cancelled} cancellations
+            {board.batch.next < board.batch.planned &&
+              ' · Resume with the same tasks, model and settings'}
+          </p>
+        )}
         <button
           type="button"
           className="btn btn-primary"
@@ -286,7 +308,7 @@ export function EvalsPanel({ open, models, defaultModel, onClose }: Props) {
             setError(null)
             setRunning(true)
             void window.ide
-              .runEvals({ taskIds: selected, models: [model], repeats })
+              .runEvals({ taskIds: selected, models: [model], repeats, resume })
               .then(() => refresh())
               .catch((err) => {
                 setError(err instanceof Error ? err.message : 'Eval run failed')

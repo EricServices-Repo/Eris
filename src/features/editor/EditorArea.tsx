@@ -17,6 +17,7 @@ export interface OpenTab {
   language: string
   dirty: boolean
   loaded?: boolean
+  draftBaseline?: string
 }
 
 interface Props {
@@ -31,6 +32,7 @@ interface Props {
   onOpenModels?: () => void
   onSelect: (path: string) => void
   onClose: (path: string) => void
+  onPublished?: (path: string, content: string) => void
   onChange: (path: string, content: string) => void
   onAcceptPatch?: (id: string) => void
   onRejectPatch?: (id: string) => void
@@ -50,6 +52,7 @@ export function EditorArea({
   onSelect,
   onClose,
   onChange,
+  onPublished,
   onAcceptPatch,
   onRejectPatch,
   onToggleBreakpoint,
@@ -65,6 +68,13 @@ export function EditorArea({
     disposeClosedModels(tabs.map((tab) => tab.path))
   }, [tabs])
   const editorRef = useRef<MonacoEditorNS.IStandaloneCodeEditor | null>(null)
+  const editRequest = useRef(0)
+  useEffect(
+    () => () => {
+      editRequest.current++
+    },
+    [activePath]
+  )
   const [editOpen, setEditOpen] = useState(false)
   const [editInstruction, setEditInstruction] = useState('')
   const [editBusy, setEditBusy] = useState(false)
@@ -259,6 +269,8 @@ export function EditorArea({
     if (!model) return
     const sel = ed.getSelection()
     if (!sel) return
+    const request = ++editRequest.current
+    const version = model.getVersionId()
     const selection = model.getValueInRange(sel)
     const before = model.getValueInRange({
       startLineNumber: Math.max(1, sel.startLineNumber - 12),
@@ -285,6 +297,18 @@ export function EditorArea({
       })
       if (!result.ok || result.text == null) {
         setEditError(result.error || 'Edit failed')
+        return
+      }
+      if (
+        request !== editRequest.current ||
+        ed !== editorRef.current ||
+        activeRef.current?.path !== active.path ||
+        model.isDisposed() ||
+        ed.getModel() !== model ||
+        version !== model.getVersionId() ||
+        !ed.getSelection()?.equalsSelection(sel)
+      ) {
+        setEditError('File or selection changed. Run the edit again.')
         return
       }
       ed.executeEdits('eris-inline-edit', [
@@ -379,7 +403,11 @@ export function EditorArea({
         </div>
         <PanelActions label="Editor actions">
           <div className="editor-ai-actions">
-            {!hasReadyModel && <button type="button" className="btn" onClick={onOpenModels}>Connect a model</button>}
+            {!hasReadyModel && (
+              <button type="button" className="btn" onClick={onOpenModels}>
+                Connect a model
+              </button>
+            )}
             <button
               type="button"
               className="btn"
@@ -420,7 +448,7 @@ export function EditorArea({
                 return { line: (p?.lineNumber ?? 1) - 1, character: (p?.column ?? 1) - 1 }
               }}
               freeze={(locked) => editorRef.current?.updateOptions({ readOnly: locked })}
-              onApplied={(content) => onChange(active.path, content)}
+              onApplied={(content) => (onPublished ?? onChange)(active.path, content)}
             />
           )}
         </PanelActions>
@@ -641,61 +669,102 @@ export function EditorArea({
               })
 
               editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.Backslash, requestTabComplete)
-              disposablesRef.current.push(installNextEdit(editor,
-                () => runtimeRef.current.settings.editor.nextEdit ?? 'off', () => activeRef.current?.language ?? ''))
-              const recent = new WeakMap<object, CompletionSample & { text: string; time: number }>()
+              disposablesRef.current.push(
+                installNextEdit(
+                  editor,
+                  () => runtimeRef.current.settings.editor.nextEdit ?? 'off',
+                  () => activeRef.current?.language ?? ''
+                )
+              )
+              const recent = new WeakMap<
+                object,
+                CompletionSample & { text: string; time: number }
+              >()
               // Monaco owns multiline rendering, partial acceptance, typing through and Tab.
-              disposablesRef.current.push(monaco.languages.registerInlineCompletionsProvider('*', {
-                async provideInlineCompletions(model, position, context, token) {
-                  const tab = activeRef.current
-                  const explicit = context.triggerKind === monaco.languages.InlineCompletionTriggerKind.Explicit
-                  const current = () => {
-                    const live = runtimeRef.current
-                    return !token.isCancellationRequested && !model.isDisposed() &&
-                      editorRef.current === editor && editor.getModel() === model &&
-                      activeRef.current?.path === tab?.path && live.hasReadyModel &&
-                      (!live.chatBusy || completionModel(live.settings).startsWith('local:')) &&
-                      (explicit || live.settings.editor.inlineSuggest) &&
-                      editor.getPosition()?.equals(position) && editor.getSelection()?.isEmpty()
-                  }
-                  if (!tab || !current()) return
-                  const version = model.getVersionId()
-                  const offset = model.getOffsetAt(position)
-                  const { start, end } = completionWindow(offset, model.getValueLength())
-                  const prefix = model.getValueInRange(monaco.Range.fromPositions(model.getPositionAt(start), position))
-                  const suffix = model.getValueInRange(monaco.Range.fromPositions(position, model.getPositionAt(end)))
-                  if ((prefix + suffix).trim().length < 2) return
-                  const modelRef = completionModel(runtimeRef.current.settings)
-                  const sample = { prefix, suffix, offset, modelRef, path: tab.path, language: tab.language }
-                  const cached = recent.get(model)
-                  if (!explicit && cached && performance.now() - cached.time < 10000) {
-                    const rest = typedRemainder(cached, sample)
-                    if (rest) return { items: [{ insertText: rest, range: monaco.Range.fromPositions(position) }] }
-                  }
-                  recent.delete(model)
-                  const requestId = crypto.randomUUID()
-                  const cancel = token.onCancellationRequested(() => void window.ide.aiCompleteCancel(requestId))
-                  try {
-                    const result = await window.ide.aiComplete({
-                      path: tab.path, language: tab.language, prefix, suffix, requestId
-                    })
-                    if (!current() || model.getVersionId() !== version) return
-                    if (!result.ok || !result.text) {
-                      if (explicit) {
-                        setCompleteHint(result.error || 'No suggestion')
-                        setTimeout(() => setCompleteHint(null), 2500)
-                      }
-                      return
+              disposablesRef.current.push(
+                monaco.languages.registerInlineCompletionsProvider('*', {
+                  async provideInlineCompletions(model, position, context, token) {
+                    const tab = activeRef.current
+                    const explicit =
+                      context.triggerKind === monaco.languages.InlineCompletionTriggerKind.Explicit
+                    const current = () => {
+                      const live = runtimeRef.current
+                      return (
+                        !token.isCancellationRequested &&
+                        !model.isDisposed() &&
+                        editorRef.current === editor &&
+                        editor.getModel() === model &&
+                        activeRef.current?.path === tab?.path &&
+                        live.hasReadyModel &&
+                        (!live.chatBusy || completionModel(live.settings).startsWith('local:')) &&
+                        (explicit || live.settings.editor.inlineSuggest) &&
+                        editor.getPosition()?.equals(position) &&
+                        editor.getSelection()?.isEmpty()
+                      )
                     }
-                    if (completionModel(runtimeRef.current.settings) !== modelRef) return
-                    recent.set(model, { ...sample, text: result.text, time: performance.now() })
-                    return { items: [{ insertText: result.text, range: monaco.Range.fromPositions(position) }] }
-                  } finally {
-                    cancel.dispose()
-                  }
-                },
-                freeInlineCompletions() {}
-              }))
+                    if (!tab || !current()) return
+                    const version = model.getVersionId()
+                    const offset = model.getOffsetAt(position)
+                    const { start, end } = completionWindow(offset, model.getValueLength())
+                    const prefix = model.getValueInRange(
+                      monaco.Range.fromPositions(model.getPositionAt(start), position)
+                    )
+                    const suffix = model.getValueInRange(
+                      monaco.Range.fromPositions(position, model.getPositionAt(end))
+                    )
+                    if ((prefix + suffix).trim().length < 2) return
+                    const modelRef = completionModel(runtimeRef.current.settings)
+                    const sample = {
+                      prefix,
+                      suffix,
+                      offset,
+                      modelRef,
+                      path: tab.path,
+                      language: tab.language
+                    }
+                    const cached = recent.get(model)
+                    if (!explicit && cached && performance.now() - cached.time < 10000) {
+                      const rest = typedRemainder(cached, sample)
+                      if (rest)
+                        return {
+                          items: [{ insertText: rest, range: monaco.Range.fromPositions(position) }]
+                        }
+                    }
+                    recent.delete(model)
+                    const requestId = crypto.randomUUID()
+                    const cancel = token.onCancellationRequested(
+                      () => void window.ide.aiCompleteCancel(requestId)
+                    )
+                    try {
+                      const result = await window.ide.aiComplete({
+                        path: tab.path,
+                        language: tab.language,
+                        prefix,
+                        suffix,
+                        requestId
+                      })
+                      if (!current() || model.getVersionId() !== version) return
+                      if (!result.ok || !result.text) {
+                        if (explicit) {
+                          setCompleteHint(result.error || 'No suggestion')
+                          setTimeout(() => setCompleteHint(null), 2500)
+                        }
+                        return
+                      }
+                      if (completionModel(runtimeRef.current.settings) !== modelRef) return
+                      recent.set(model, { ...sample, text: result.text, time: performance.now() })
+                      return {
+                        items: [
+                          { insertText: result.text, range: monaco.Range.fromPositions(position) }
+                        ]
+                      }
+                    } finally {
+                      cancel.dispose()
+                    }
+                  },
+                  freeInlineCompletions() {}
+                })
+              )
 
               void applyDiagnostics(active.path)
               syncBreakpoints()
@@ -730,7 +799,10 @@ export function EditorArea({
                   e.preventDefault()
                   void runInlineEdit()
                 }
-                if (e.key === 'Escape') setEditOpen(false)
+                if (e.key === 'Escape') {
+                  editRequest.current++
+                  setEditOpen(false)
+                }
               }}
             />
             {editError && (
@@ -747,7 +819,14 @@ export function EditorArea({
               >
                 {editBusy ? 'Editing…' : 'Apply'}
               </button>
-              <button type="button" className="btn" onClick={() => setEditOpen(false)}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  editRequest.current++
+                  setEditOpen(false)
+                }}
+              >
                 Cancel
               </button>
             </div>

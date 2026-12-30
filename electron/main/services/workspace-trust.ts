@@ -155,6 +155,12 @@ export function workspaceAllowedCommands(workspacePath: string | null): string[]
   return readStore().allowedCommands[workspaceKey(workspacePath)] ?? []
 }
 
+export function revokeWorkspaceCommands(path: string) {
+  const store = readStore()
+  delete store.allowedCommands[workspaceKey(path)]
+  writeStore(store)
+}
+
 export function addWorkspaceAllowedCommand(workspacePath: string, command: string): void {
   const store = readStore()
   const key = workspaceKey(workspacePath)

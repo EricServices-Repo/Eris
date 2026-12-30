@@ -69,6 +69,7 @@ export interface AppState {
 }
 
 export interface WorkspaceTrustStatus {
+  grants?: string[]
   workspacePath: string | null
   trusted: boolean
   /** Human-readable risky settings this folder's .eris/settings.json asks for */
@@ -272,10 +273,23 @@ export interface IdeApi {
   setSecret: (key: string, value: string) => Promise<boolean>
   hasSecret: (key: string) => Promise<boolean>
   listTree: (root: string, maxDepth?: number) => Promise<FileEntry[]>
+  previewFileBytes: (path:string)=>Promise<void>
   readFile: (
     path: string
   ) => Promise<{ path: string; content: string; name: string; language: string }>
-  writeFile: (path: string, content: string) => Promise<boolean>
+  recoverDraft: (path: string) => Promise<{ content: string; baseline: string } | null>
+  editorDecision: (
+    kind: 'close' | 'changed' | 'deleted',
+    path: string,
+    content: string,
+    baseline: string,
+    original?: string
+  ) => Promise<number>
+  writeFile: (
+    path: string,
+    content: string,
+    expected: string | null
+  ) => Promise<true | { conflict: string | null }>
   pickFiles: () => Promise<string[]>
   /** Light by default (no connection probes). Pass `{ probe: true }` from Settings → Providers. */
   inferenceAdmission: () => Promise<import('./inference').InferenceSnapshot>
@@ -347,6 +361,7 @@ export interface IdeApi {
     step: number
     checkpointId: string | null
   } | null>
+  revokeWorkspaceCommands: (root: string) => Promise<void>
   getWorkspaceTrust: () => Promise<WorkspaceTrustStatus>
   setWorkspaceTrust: (trusted: boolean) => Promise<boolean>
   listChats: () => Promise<ChatThread[]>
@@ -410,10 +425,28 @@ export interface IdeApi {
     planningDurationMs?: number
   }) => Promise<boolean>
   saveQueuedChat: (draft: import('./chat-queue').QueuedChatDraft) => Promise<void>
-  listQueuedChat: (workspacePath: string | null, threadId: string) => Promise<import('./chat-queue').QueuedChatDraft[]>
-  removeQueuedChat: (workspacePath: string | null, threadId: string, requestId: string) => Promise<void>
+  listQueuedChat: (
+    workspacePath: string | null,
+    threadId: string
+  ) => Promise<import('./chat-queue').QueuedChatDraft[]>
+  removeQueuedChat: (
+    workspacePath: string | null,
+    threadId: string,
+    requestId: string
+  ) => Promise<void>
   onChatAccepted: (cb: (data: { requestId: string }) => void) => () => void
   listChatActivity: () => Promise<import('./chat-jobs').ChatActivity[]>
+  inspectTaskPreview: (
+    id: string,
+    paused?: boolean
+  ) => Promise<{
+    image: string
+    url: string
+    paused: boolean
+    errors: number
+    consoleLines: string[]
+    network: string[]
+  } | null>
   getLatestChatJob: (threadId?: string | null) => Promise<ChatJobSnapshot | null>
   stopChat: (requestId?: string) => Promise<boolean>
   /** Absolute path of a dropped File ('' when it has none) */
@@ -429,6 +462,8 @@ export interface IdeApi {
       kind: 'run' | 'push' | 'mcp'
       command: string
       toolName?: string
+      root?: string
+      policy?: string
       canAlwaysAllow?: boolean
     }) => void
   ) => () => void
@@ -458,12 +493,23 @@ export interface IdeApi {
       reply?: string
     }) => void
   ) => () => void
-  onChatThinking: (cb: (data: { requestId: string; chunk: string; streamSequence?: number }) => void) => () => void
+  onChatThinking: (
+    cb: (data: { requestId: string; chunk: string; streamSequence?: number }) => void
+  ) => () => void
   /** The model's own reasoning, separate from tool progress (#573). */
-  onChatReasoning: (cb: (data: { requestId: string; chunk: string; streamSequence?: number }) => void) => () => void
-  onChatProgress: (cb: (data: { requestId: string; step: number; chars: number; elapsedMs: number }) => void) => () => void
+  onChatReasoning: (
+    cb: (data: { requestId: string; chunk: string; streamSequence?: number }) => void
+  ) => () => void
+  onChatProgress: (
+    cb: (data: { requestId: string; step: number; chars: number; elapsedMs: number }) => void
+  ) => () => void
   onChatAnswer: (
-    cb: (data: { requestId: string; chunk: string; streamSequence?: number; replace?: boolean }) => void
+    cb: (data: {
+      requestId: string
+      chunk: string
+      streamSequence?: number
+      replace?: boolean
+    }) => void
   ) => () => void
   onChatDone: (
     cb: (data: {
@@ -530,7 +576,9 @@ export interface IdeApi {
   onChatTerminal: (cb: (data: { requestId: string; text: string }) => void) => () => void
   onChatWorkspaceChanged: (cb: (data: { requestId: string }) => void) => () => void
   onChatPhase: (
-    cb: (data: import('./task-timeline').TaskPhaseEvent & { requestId: string; revision?: number }) => void
+    cb: (
+      data: import('./task-timeline').TaskPhaseEvent & { requestId: string; revision?: number }
+    ) => void
   ) => () => void
   onChatStatus: (cb: (data: { requestId: string; text: string }) => void) => () => void
   onChatModel: (
@@ -572,12 +620,28 @@ export interface IdeApi {
   onTerminalData: (
     cb: (payload: { chunk: string; stream: 'stdout' | 'stderr' }) => void
   ) => () => void
-  ptyEnsure: (size?: { cols?: number; rows?: number }) => Promise<{ ok: boolean; error?: string }>
-  ptyWrite: (data: string) => Promise<{ ok: boolean; error?: string }>
-  ptyResize: (size: { cols: number; rows: number }) => Promise<{ ok: boolean; error?: string }>
-  ptyKill: () => Promise<{ ok: boolean }>
-  onPtyData: (cb: (data: string) => void) => () => void
-  onPtyExit: (cb: (payload: { exitCode: number; signal?: number }) => void) => () => void
+  ptyList: () => Promise<Array<{ name: string; pid: number }>>
+  ptyRestart: (
+    root: string,
+    size: { cols: number; rows: number; name: string }
+  ) => Promise<{ ok: boolean; error?: string }>
+  ptyEnsure: (size?: {
+    name?: string
+    root?: string
+    cols?: number
+    rows?: number
+  }) => Promise<{ ok: boolean; history?: string; error?: string }>
+  ptyWrite: (data: string, name?: string) => Promise<{ ok: boolean; error?: string }>
+  ptyResize: (size: {
+    name?: string
+    cols: number
+    rows: number
+  }) => Promise<{ ok: boolean; error?: string }>
+  ptyKill: (name?: string) => Promise<{ ok: boolean }>
+  onPtyData: (cb: (event: { data: string; name: string }) => void) => () => void
+  onPtyExit: (
+    cb: (payload: { name: string; exitCode: number; signal?: number }) => void
+  ) => () => void
   gitStatus: () => Promise<{
     ok: boolean
     error?: string
@@ -586,7 +650,19 @@ export interface IdeApi {
     behind: number
     entries: Array<{ path: string; index: string; worktree: string; status: string }>
   }>
-  gitDiff: (path?: string) => Promise<{ ok: boolean; diff: string; error?: string }>
+  gitDiff: (path?: string) => Promise<{
+    ok: boolean
+    diff: string
+    error?: string
+    review?: { staged: string; all?: string }
+  }>
+  gitHunks: (path: string, staged: boolean) => Promise<Array<{ id: string; text: string }>>
+  gitStageHunk: (
+    path: string,
+    staged: boolean,
+    id: string
+  ) => Promise<{ ok: boolean; error?: string }>
+  gitUnstage: (paths: string[]) => Promise<{ ok: boolean; error?: string }>
   gitStage: (paths: string[]) => Promise<{ ok: boolean; error?: string }>
   gitCommitReviewed: (input: {
     root: string
@@ -597,7 +673,11 @@ export interface IdeApi {
     changes: { checkpointId: string; opIndex: number }[]
   }) => Promise<{ ok: boolean; error?: string; root?: string; branch?: string; commit?: string }>
   gitHead: () => Promise<string>
-  gitCommit: (message: string) => Promise<{ ok: boolean; error?: string }>
+  gitCommit: (
+    message: string,
+    mode: 'staged' | 'all',
+    token: string
+  ) => Promise<{ ok: boolean; error?: string }>
   gitBranches: () => Promise<{
     ok: boolean
     current: string | null
@@ -840,15 +920,16 @@ export interface IdeApi {
       fqName: string
     }>
   }>
+  cancelSearch:(id:string)=>Promise<void>
   searchGrep: (
     pattern: string,
-    glob?: string
+    glob?: string,id?:string
   ) => Promise<{
     ok: boolean
     detail: string
     hits: Array<{ path: string; line: number; text: string }>
   }>
-  searchGlob: (pattern: string) => Promise<{ ok: boolean; detail: string; paths: string[] }>
+  searchGlob: (pattern: string,id?:string) => Promise<{ ok: boolean; detail: string; paths: string[] }>
   searchSymbols: (query: string) => Promise<{
     ok: boolean
     detail: string
@@ -876,6 +957,7 @@ export interface IdeApi {
   listEvalTasks: () => Promise<EvalTaskInfo[]>
   getEvalScoreboard: () => Promise<EvalScoreboard>
   runEvals: (payload: {
+    resume?: boolean
     taskIds: string[]
     models: string[]
     repeats?: number
@@ -911,8 +993,17 @@ export interface IdeApi {
   resumeBackgroundJob: (id: string) => Promise<BackgroundJob>
   stopBackgroundJob: (id: string) => Promise<boolean>
   discardBackgroundJob: (id: string) => Promise<BackgroundJob>
-  mergeBackgroundJob: (id: string) => Promise<BackgroundJob>
-  backgroundJobDiff: (id: string) => Promise<{ ok: boolean; diff: string; error?: string }>
+  readJobFile: (id: string, path: string) => Promise<string>
+  mergeBackgroundJob: (
+    id: string,
+    review?: { source: string; destination: string }
+  ) => Promise<BackgroundJob>
+  backgroundJobDiff: (id: string) => Promise<{
+    review?: { source: string; destination: string }
+    ok: boolean
+    diff: string
+    error?: string
+  }>
   bringJobIntoChat: (
     id: string,
     threadId?: string | null
@@ -1240,6 +1331,7 @@ export interface FeedbackHistoryItem {
 }
 
 export interface BugReportInput {
+  previewId?: string
   title: string
   description: string
   includeLogs?: boolean
@@ -1290,6 +1382,7 @@ export interface BugReportDiagnostics {
 }
 
 export interface BugReportPreview {
+  previewId?: string
   title: string
   body: string
   diagnostics: BugReportDiagnostics

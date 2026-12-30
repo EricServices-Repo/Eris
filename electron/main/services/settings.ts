@@ -239,7 +239,7 @@ function sanitizeEricServices(raw: Record<string, unknown>): Record<string, unkn
   if (typeof ericServices.username !== 'string') ericServices.username = ''
   if (typeof ericServices.email !== 'string') ericServices.email = ''
   if (typeof ericServices.lastSyncedAt !== 'string') ericServices.lastSyncedAt = ''
-  if (typeof ericServices.syncEnabled !== 'boolean') ericServices.syncEnabled = true
+  if (typeof ericServices.syncEnabled !== 'boolean') ericServices.syncEnabled = false
   const planRaw = String(ericServices.plan || 'free').toLowerCase()
   ericServices.plan = planRaw === 'pro' ? 'pro' : 'free'
   if (!ericServices.planLimits || typeof ericServices.planLimits !== 'object') {
@@ -319,14 +319,27 @@ function buildResolvedSettings(workspacePath: string | null): AppSettings {
   const workspaceLayer = getWorkspaceSettings(workspacePath)
   const effectiveWorkspace = getEffectiveWorkspaceSettings(workspacePath)
   const combined = deepMerge(
-    deepMerge(getDefaults() as unknown as Record<string, unknown>, userLayer as Record<string, unknown>),
+    deepMerge(
+      getDefaults() as unknown as Record<string, unknown>,
+      userLayer as Record<string, unknown>
+    ),
     effectiveWorkspace as Record<string, unknown>
   )
+  // A checkout cannot opt the user into profile uploads or remove device exclusions.
+  Object.assign(combined.ericServices as object, {
+    syncEnabled: userLayer.ericServices?.syncEnabled === true,
+    excludedProjects: userLayer.ericServices?.excludedProjects ?? [],
+    excludedChats: userLayer.ericServices?.excludedChats ?? []
+  })
   const workspaceConnections = effectiveWorkspace.models?.connections
   if (Array.isArray(workspaceConnections)) {
     // The signed-in profile owns the Cloud catalog. A workspace can disable it locally.
-    const accountCloud = userLayer.models?.connections?.find((conn) => conn?.id === ERIS_CLOUD_CONNECTION_ID)
-    const workspaceCloud = workspaceConnections.find((conn) => conn?.id === ERIS_CLOUD_CONNECTION_ID)
+    const accountCloud = userLayer.models?.connections?.find(
+      (conn) => conn?.id === ERIS_CLOUD_CONNECTION_ID
+    )
+    const workspaceCloud = workspaceConnections.find(
+      (conn) => conn?.id === ERIS_CLOUD_CONNECTION_ID
+    )
     combined.models = {
       ...(combined.models as Record<string, unknown>),
       connections: [
@@ -341,22 +354,20 @@ function buildResolvedSettings(workspacePath: string | null): AppSettings {
   }
   const merged = sanitizeEditor(
     sanitizeEricServices(
-      sanitizeGithub(
-        sanitizeMcp(
-          sanitizeGeneral(
-            sanitizeLegacyModels(combined)
-          )
-        )
-      )
+      sanitizeGithub(sanitizeMcp(sanitizeGeneral(sanitizeLegacyModels(combined))))
     )
   )
   merged.intelligence = {
     ...(merged.intelligence as Record<string, unknown>),
-    cacheCodeVectors: userLayer.intelligence?.cacheCodeVectors === true &&
+    cacheCodeVectors:
+      userLayer.intelligence?.cacheCodeVectors === true &&
       workspaceLayer.intelligence?.cacheCodeVectors !== false
   }
   const agent = { ...(merged.agent as Record<string, unknown>) }
-  if (typeof agent.systemPrompt === 'string' && SUPERSEDED_SHARED_RULES.includes(agent.systemPrompt.trim()))
+  if (
+    typeof agent.systemPrompt === 'string' &&
+    SUPERSEDED_SHARED_RULES.includes(agent.systemPrompt.trim())
+  )
     agent.systemPrompt = getDefaults().agent.systemPrompt
   // Repository trust is not consent to disclose older chat history. Only the
   // profile may raise this ceiling; even an untrusted repository may restrict it.
@@ -366,16 +377,19 @@ function buildResolvedSettings(workspacePath: string | null): AppSettings {
       userLayer.agent?.contextMemory?.shareWithRemoteModels === true &&
       workspaceLayer.agent?.contextMemory?.shareWithRemoteModels !== false
   }
+  agent.verificationByRoot=userLayer.agent?.verificationByRoot
   agent.recoveryAcrossProviders =
     userLayer.agent?.recoveryAcrossProviders === true &&
     workspaceLayer.agent?.recoveryAcrossProviders !== false
   if (hasCustomMemoryBudget(userLayer)) (agent.contextMemory as { mode: string }).mode = 'manual'
   const routing = { ...((agent.routing as Record<string, unknown>) || {}) }
   if (routing.fallbackAgentId === 'orchestrator') routing.fallbackAgentId = 'composer'
-  if (!routing.routerModel || String(routing.routerModel).startsWith('builtin:')) routing.routerModel = 'auto'
+  if (!routing.routerModel || String(routing.routerModel).startsWith('builtin:'))
+    routing.routerModel = 'auto'
   // A workspace may only lower the ceiling; the user layer cannot set this flag.
   routing.workspaceLocalOnly =
-    workspaceLayer.models?.defaultModel === 'auto-local' || workspaceLayer.agent?.routing?.profile === 'local'
+    workspaceLayer.models?.defaultModel === 'auto-local' ||
+    workspaceLayer.agent?.routing?.profile === 'local'
   if (routing.workspaceLocalOnly) routing.profile = 'local'
   agent.routing = routing
   delete agent.subagents

@@ -50,8 +50,15 @@ const schemas: Record<string, z.ZodType> = {
   'git:branches': empty,
   'git:head': empty,
   'git:diff': z.tuple([path.optional()]),
+  'git:hunks': z.tuple([path, z.boolean()]),
+  'git:stageHunk': z.tuple([path, z.boolean(), z.string().regex(/^[a-f0-9]{64}$/)]),
+  'git:unstage': z.tuple([z.array(path).min(1).max(4096)]),
   'git:stage': z.tuple([z.array(path).min(1).max(4096)]),
-  'git:commit': z.tuple([z.string().min(1).max(10000)]),
+  'git:commit': z.tuple([
+    z.string().min(1).max(10000),
+    z.enum(['staged', 'all']),
+    z.string().regex(/^[a-f0-9]{64}$/)
+  ]),
   'git:commitReviewed': z.tuple([reviewedCommit]),
   'git:checkout': z.tuple([
     z
@@ -74,7 +81,7 @@ const schemas: Record<string, z.ZodType> = {
       .strict()
       .optional()
   ]),
-  'fs:write': z.tuple([path, z.string().max(8_000_000)]),
+  'fs:write': z.tuple([path, z.string().max(8_000_000), z.string().max(8_000_000).nullable()]),
   'models:setupOptions': empty,
   'models:connectDetected': z.tuple([z.enum(['ollama', 'lmstudio'])]),
   'models:status': z.tuple([
@@ -105,6 +112,11 @@ const schemas: Record<string, z.ZodType> = {
   'models:cancelLocalDownload': empty
 }
 /** True when a privileged channel has an argument schema; one without is always rejected. */
+export function parsePrivilegedArgs(channel: string, raw: unknown): unknown[] {
+  const schema = schemas[channel]
+  if (!schema) throw new Error('Unregistered capability schema')
+  return schema.parse(raw) as unknown[]
+}
 export function hasPrivilegedSchema(channel: string): boolean {
   return Object.prototype.hasOwnProperty.call(schemas, channel)
 }
@@ -139,13 +151,11 @@ export function withPrivilegedRegistration(register: () => void): void {
         if (
           extra.length ||
           Buffer.byteLength(JSON.stringify(raw) ?? '') >
-            (channel === 'fs:write' ? 9_000_000 : 1_000_000)
+            (channel === 'fs:write' ? 18_000_000 : 1_000_000)
         )
           throw new Error('Invalid or oversized request')
         const request = envelope.parse(raw)
-        const schema = schemas[channel]
-        if (!schema) throw new Error('Unregistered capability schema')
-        const args = schema.parse(request.args) as unknown[]
+        const args = parsePrivilegedArgs(channel, request.args)
         const root = appState.currentWorkspace
         const isWorkspace = !channel.startsWith('models:')
         const current = () => canonical(appState.currentWorkspace) === canonical(root)
@@ -173,10 +183,12 @@ export function withPrivilegedRegistration(register: () => void): void {
             throw new Error('Checkpoint operation does not exist')
         }
         if (channel === 'fs:write' && root) resolveInWorkspace(root, args[0] as string)
-        if (channel === 'git:stage' && root)
+        if ((channel === 'git:stage' || channel === 'git:unstage') && root)
           for (const item of args[0] as string[]) resolveInWorkspace(root, item)
         if (
-          (channel === 'git:stage' ||
+          (channel === 'git:stageHunk' ||
+            channel === 'git:stage' ||
+            channel === 'git:unstage' ||
             channel === 'git:commit' ||
             channel === 'git:checkout' ||
             channel === 'git:stash' ||
@@ -187,7 +199,10 @@ export function withPrivilegedRegistration(register: () => void): void {
           trusted(event)
           if (!current()) throw new Error('Workspace changed while waiting for mutation')
         }
-        if (channel === 'models:cancelLocalDownload' && downloadOwners.get('local') !== event.sender.id)
+        if (
+          channel === 'models:cancelLocalDownload' &&
+          downloadOwners.get('local') !== event.sender.id
+        )
           throw new Error('No download owned by this window')
         if (/^models:download/.test(channel)) {
           const key = 'local'

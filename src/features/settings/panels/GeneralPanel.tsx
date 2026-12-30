@@ -1,3 +1,4 @@
+import controls from '@/shared/operating-controls.json'
 import { StoragePanel } from './StoragePanel'
 import { useEffect, useState } from 'react'
 import type { AppSettings } from '@/shared/settings-schema'
@@ -15,6 +16,13 @@ export function GeneralPanel({
   onClose: () => void
   onRerunSetup?: () => void
 }) {
+  const [trust, setTrust] = useState<Awaited<ReturnType<typeof window.ide.getWorkspaceTrust>>>()
+  useEffect(() => {
+    void window.ide
+      .getWorkspaceTrust()
+      .then(setTrust)
+      .catch(() => undefined)
+  }, [])
   const [credentialPolicy, setCredentialPolicy] = useState<'local' | 'vault'>('local')
   const [credentialNotice, setCredentialNotice] = useState<string | null>(null)
   const [credentialError, setCredentialError] = useState<string | null>(null)
@@ -48,6 +56,37 @@ export function GeneralPanel({
   return (
     <SettingsPage>
       <SettingsSection
+        title="Command permissions"
+        description={controls['agent.commandApproval']}
+      >
+        <p>Effective policy · {resolved.agent.commandApproval}</p>
+        <p>
+          {trust?.workspacePath || 'No workspace'} · {trust?.grants?.length || 0} workspace grants ·{' '}
+          {resolved.agent.allowedCommands.length} user grants
+        </p>
+        {trust?.workspacePath && !!trust.grants?.length && (
+          <button
+            type="button"
+            className="btn"
+            onClick={async () => {
+              await window.ide.revokeWorkspaceCommands(trust.workspacePath!)
+              setTrust(await window.ide.getWorkspaceTrust())
+            }}
+          >
+            Revoke workspace grants
+          </button>
+        )}
+        {!!resolved.agent.allowedCommands.length && (
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void apply(['agent', 'allowedCommands'], [])}
+          >
+            Revoke user grants
+          </button>
+        )}
+      </SettingsSection>
+      <SettingsSection
         title="Credential storage"
         description="Choose how provider and account credentials are stored on this computer. Selecting the OS vault may show a system unlock prompt."
       >
@@ -59,6 +98,12 @@ export function GeneralPanel({
           <option value="local">Local file with account permissions</option>
           <option value="vault">Encrypt with OS credential vault</option>
         </select>
+        {credentialPolicy === 'local' && (
+          <p role="status">
+            Local storage saves credentials as plaintext in your profile. Select the OS vault to
+            encrypt them if it is available.
+          </p>
+        )}
         {credentialNotice && <p role="status">{credentialNotice}</p>}
         {credentialError && <p role="alert">{credentialError}</p>}
       </SettingsSection>

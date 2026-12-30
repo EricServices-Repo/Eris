@@ -270,16 +270,19 @@ export const COMPOSER_OPENAI_TOOLS: OpenAIToolDef[] = [
     ['browser_select', 'Select an option value by ref.', 'ref,value'],
     ['browser_scroll', 'Scroll vertically by the given pixel delta.', 'delta'],
     ['browser_wait', 'Wait up to 3000 ms for an update.', 'ms'],
-    ['browser_verify', 'Require visible text and no captured console errors.', 'text']
+    ['browser_verify', 'Check visible text and current console errors. Optionally check pathname, or an element state by fresh snapshot ref. On failure fix, reload and recheck.', 'text']
   ].map(([name, description, params]) => {
     const required = params ? params.split(',') : []
+    if(name==='browser_verify')return tool(name,description,{
+      text:{type:'string'},pathname:{type:'string'},ref:{type:'string'},state:{type:'string',enum:['visible','enabled','disabled','checked','unchecked']}
+    },required,{access:'full',effect:'external',discovery:'deferred'})
     return tool(name, description, Object.fromEntries(required.map((param) => [
       param, { type: ['delta', 'ms'].includes(param) ? 'number' : 'string' }
     ])), required, { access: 'full', effect: 'external', discovery: 'deferred' })
   }),
   tool(
     'grep',
-    'Search file contents for a regular expression (case-insensitive) and return matching lines with paths and line numbers. Use it to find where a name or string is used; limit with glob, for example "src/**/*.ts".',
+    'Search file contents for a regular expression (case-sensitive) and return matching lines with paths and line numbers. Use it to find where a name or string is used; limit with glob, for example "src/**/*.ts".',
     {
       pattern: { type: 'string' },
       query: { type: 'string' },

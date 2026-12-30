@@ -9,7 +9,7 @@ export type LanguageCapabilities = {
   formatting: boolean
   rename: boolean
   codeActions: boolean
-  workspaceEdits: 'single-document-preview'
+  workspaceEdits: 'single-document-preview' | 'project-text-preview'
   reason?: string
 }
 export function languageCapabilities(
@@ -31,7 +31,7 @@ export function languageCapabilities(
     formatting: enabled('documentFormattingProvider'),
     rename: enabled('renameProvider'),
     codeActions: enabled('codeActionProvider'),
-    workspaceEdits: 'single-document-preview',
+    workspaceEdits: 'project-text-preview',
     ...(!ready ? { reason: 'Language server unavailable or document not open' } : {})
   }
 }

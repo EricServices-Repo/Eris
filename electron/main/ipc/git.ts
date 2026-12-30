@@ -2,11 +2,14 @@ import { ipcMain } from 'electron'
 import {
   gitBranches,
   gitCheckout,
-  gitCommit,
+  commitGitPreview,
   gitCommitReviewed,
   type ReviewedCommitRequest,
   gitDiff,
   gitStage,
+  gitUnstage,
+  gitHunks,
+  stageHunk,
   gitStash,
   gitStatus,
   runGit
@@ -50,15 +53,35 @@ export function registerGitIpc(): void {
     return gitDiff(appState.currentWorkspace, path)
   })
 
+  ipcMain.handle('git:hunks', async (_e, path: string, staged: boolean) => {
+    if (!appState.currentWorkspace) return []
+    return (await gitHunks(appState.currentWorkspace, path, staged)).map(({ id, text }) => ({
+      id,
+      text
+    }))
+  })
+  ipcMain.handle('git:stageHunk', (_e, path: string, staged: boolean, id: string) => {
+    if (!appState.currentWorkspace) return { ok: false, error: 'No workspace' }
+    return stageHunk(appState.currentWorkspace, path, staged, id)
+  })
+  ipcMain.handle('git:unstage', async (_e, paths: string[]) => {
+    if (!appState.currentWorkspace) return { ok: false, error: 'No workspace open' }
+    return gitUnstage(appState.currentWorkspace, paths)
+  })
   ipcMain.handle('git:stage', async (_e, paths: string[]) => {
     if (!appState.currentWorkspace) return { ok: false, error: 'No workspace open' }
     return gitStage(appState.currentWorkspace, paths)
   })
 
-  ipcMain.handle('git:commit', async (_e, message: string) => {
-    if (!appState.currentWorkspace) return { ok: false, error: 'No workspace open' }
-    return gitCommit(appState.currentWorkspace, message)
-  })
+  ipcMain.handle(
+    'git:commit',
+    async (_e, message: string, mode: 'all' | 'staged', token: string) => {
+      const root = appState.currentWorkspace
+      if (!root) return { ok: false, error: 'No workspace open' }
+      // The privileged mutation adapter already holds the workspace write lock.
+      return commitGitPreview(root, message, mode, token, () => root === appState.currentWorkspace)
+    }
+  )
 
   ipcMain.handle('git:branches', async () => {
     if (!appState.currentWorkspace) {

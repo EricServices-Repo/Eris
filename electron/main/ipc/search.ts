@@ -7,21 +7,48 @@ import {
   loadCodeIndex,
   relatedFiles
 } from '../services/code-index'
-import { workspaceGlob, workspaceGrep } from '../services/workspace-search'
+import { workspaceRequest } from '../services/workspace-worker-client'
 import { inspectWorkspace } from '../services/workspace-intelligence'
 import { appState } from '../app-state'
 import { listRules } from '../services/rules'
 import { listSkills } from '../services/skills'
 
 export function registerSearchIpc(): void {
-  ipcMain.handle('search:grep', async (_e, pattern: string, glob?: string) => {
+  const running = new Map<string, Int32Array>()
+  async function scan<T>(
+    sender: number,
+    id: string | undefined,
+    execute: (stop?: Int32Array) => Promise<T>
+  ) {
+    if (!id) return execute()
+    if (typeof id !== 'string' || id.length > 64) throw Error('Invalid search ID')
+    const key = sender + ':' + id
+    if (running.has(key)) throw Error('Search ID already active')
+    const stop = new Int32Array(new SharedArrayBuffer(4))
+    running.set(key, stop)
+    try {
+      return await execute(stop)
+    } finally {
+      Atomics.store(stop, 0, 1)
+      running.delete(key)
+    }
+  }
+  ipcMain.handle('search:cancel', (event, id: string) => {
+    const stop = running.get(event.sender.id + ':' + id)
+    if (stop) Atomics.store(stop, 0, 1)
+  })
+  ipcMain.handle('search:grep', async (_e, pattern: string, glob?: string, id?: string) => {
     if (!appState.currentWorkspace) return { ok: false, detail: 'No workspace', hits: [] }
-    return workspaceGrep(appState.currentWorkspace, pattern, { glob })
+    return scan(_e.sender.id, id, (stop) =>
+      workspaceRequest({ type: 'grep', root: appState.currentWorkspace!, pattern, glob, stop })
+    )
   })
 
-  ipcMain.handle('search:glob', (_e, pattern: string) => {
+  ipcMain.handle('search:glob', (_e, pattern: string, id?: string) => {
     if (!appState.currentWorkspace) return { ok: false, detail: 'No workspace', paths: [] }
-    return workspaceGlob(appState.currentWorkspace, pattern)
+    return scan(_e.sender.id, id, (stop) =>
+      workspaceRequest({ type: 'glob', root: appState.currentWorkspace!, pattern, stop })
+    )
   })
 
   ipcMain.handle('search:symbols', (_e, query: string) => {

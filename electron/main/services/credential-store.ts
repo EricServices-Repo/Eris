@@ -48,7 +48,7 @@ function values(input: unknown): Record<string, string> {
     throw new Error('Credential data is invalid; restore it before making changes.')
   return input as Record<string, string>
 }
-/** Opt-in encryption. Local reads do not invoke the OS vault or discard legacy ciphertext. */
+/** Prefer protected storage on fresh profiles. Local reads do not invoke the OS vault or discard legacy ciphertext. */
 export class CredentialStore {
   constructor(
     private root: () => string,
@@ -58,7 +58,11 @@ export class CredentialStore {
     const path = join(this.root(), 'credentials.json')
     const policy = existsSync(path)
       ? (parsePrivateJson(readFileSync(path, 'utf8')) as { policy?: unknown }).policy
-      : 'local'
+      : !existsSync(join(this.root(), 'secrets.json')) &&
+          !existsSync(join(this.root(), 'secrets.bin')) &&
+          this.vault.available()
+        ? 'vault'
+        : 'local'
     if (policy !== 'local' && policy !== 'vault')
       throw new Error('Unknown credential storage policy')
     return {
@@ -107,7 +111,8 @@ export class CredentialStore {
   set(key: string, value: string): void {
     if (!key || key.length > 256 || value.length > 64000)
       throw new Error('Invalid credential key or value')
-    const next = this.mutationValues(this.status().policy === 'vault')
+    const policy = this.status().policy
+    const next = this.mutationValues(policy === 'vault')
     if (value)
       Object.defineProperty(next, key, {
         value,
@@ -116,7 +121,7 @@ export class CredentialStore {
         configurable: true
       })
     else delete next[key]
-    this.write(next, this.status().policy)
+    this.write(next, policy)
   }
   private mutationValues(allowVault: boolean): Record<string, string> {
     const maps: Record<string, string>[] = []

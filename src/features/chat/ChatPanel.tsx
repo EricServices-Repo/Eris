@@ -399,6 +399,8 @@ export interface PendingCommandApproval {
   kind: 'run' | 'push' | 'mcp'
   command: string
   toolName?: string
+  root?: string
+  policy?: string
   canAlwaysAllow?: boolean
   queuedCount?: number
 }
@@ -1051,6 +1053,11 @@ export function ChatPanel({
               ? ` · ${pendingApproval.queuedCount} approvals waiting`
               : ''}
           </div>
+          {pendingApproval.root && (
+            <p>
+              {pendingApproval.root} · {pendingApproval.policy} policy
+            </p>
+          )}
           <pre className="approval-command">{pendingApproval.command}</pre>
           <div className="approval-actions">
             <button
@@ -1197,26 +1204,54 @@ export function ChatPanel({
                 retryAgents={retryAgents}
                 streaming={streaming}
               />
-              {remaining > 0 && !streaming && !history?.gap && chatMode === 'agent' && !restricted &&
-                !draft && !attachments.length && !activeSkills.length && (
+              {remaining > 0 &&
+                !streaming &&
+                !history?.gap &&
+                chatMode === 'agent' &&
+                !restricted &&
+                !draft &&
+                !attachments.length &&
+                !activeSkills.length && (
                   <div className="composer-policy">
-                    <button type="button" className="btn" onClick={() => {
-                      setDraft('Continue the remaining files.')
-                      textareaRef.current?.focus()
-                    }}>Draft continuation</button>
-                    <span>{remaining} {remaining === 1 ? 'file remains' : 'files remain'}. Eris will recheck the files when you send.</span>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        setDraft('Continue the remaining files.')
+                        textareaRef.current?.focus()
+                      }}
+                    >
+                      Draft continuation
+                    </button>
+                    <span>
+                      {remaining} {remaining === 1 ? 'file remains' : 'files remain'}. Eris will
+                      recheck the files when you send.
+                    </span>
                   </div>
                 )}
               {blockedReason && onRerouteLast && !streaming && (
                 <label className="message-details">
                   Retry with another model{' '}
-                  <select value="" aria-label="Retry with another model" onChange={(event) => {
-                    if (event.target.value) onRerouteLast({ model: event.target.value })
-                  }}>
+                  <select
+                    value=""
+                    aria-label="Retry with another model"
+                    onChange={(event) => {
+                      if (event.target.value) onRerouteLast({ model: event.target.value })
+                    }}
+                  >
                     <option value="">Choose a model</option>
-                    {modelOptions.filter((model) => model.ready !== false && !isAutomaticModelSelection(model.name) && model.name !== selectedModel).map((model) => (
-                      <option key={model.name} value={model.name}>{modelLabel(model)}</option>
-                    ))}
+                    {modelOptions
+                      .filter(
+                        (model) =>
+                          model.ready !== false &&
+                          !isAutomaticModelSelection(model.name) &&
+                          model.name !== selectedModel
+                      )
+                      .map((model) => (
+                        <option key={model.name} value={model.name}>
+                          {modelLabel(model)}
+                        </option>
+                      ))}
                   </select>
                 </label>
               )}
@@ -1520,26 +1555,39 @@ export function ChatPanel({
               <div className="composer-policy" aria-live="polite" title={modelDataHint(chosen)}>
                 <span>{access}</span>
                 <span>{destination}</span>
-                {chatMode === 'agent' && (restricted ? (
-                  <span>To edit files, choose Agent or Coder in the specialist picker.</span>
-                ) : executionSettings && (
-                  <span>
-                    {executionSettings.agent.autoKeepDiffs ? 'Edits kept automatically' : 'Review edits after writing'}
-                    {' · '}
-                    {executionSettings.agent.commandApproval === 'auto'
-                      ? 'Commands may run automatically' : 'Unapproved commands need permission'}
-                  </span>
-                ))}
+                {chatMode === 'agent' &&
+                  (restricted ? (
+                    <span>To edit files, choose Agent or Coder in the specialist picker.</span>
+                  ) : (
+                    executionSettings && (
+                      <span>
+                        {executionSettings.agent.autoKeepDiffs
+                          ? 'Edits kept automatically'
+                          : 'Review edits after writing'}
+                        {' · '}
+                        {executionSettings.agent.commandApproval === 'auto'
+                          ? 'Commands may run automatically'
+                          : executionSettings.agent.commandApproval === 'strict'
+                            ? 'Every command requires confirmation'
+                            : 'Inspections and allowed commands run automatically. Change grants in Settings → General.'}
+                      </span>
+                    )
+                  ))}
               </div>
               {workspacePath && chatMode === 'agent' && draft.trim() && (
                 <div className="composer-policy">
-                  <button type="button" disabled={launching || !!attachments.length || !!activeSkills.length}
-                    onClick={() => void launchIsolated()}>
+                  <button
+                    type="button"
+                    disabled={launching || !!attachments.length || !!activeSkills.length}
+                    onClick={() => void launchIsolated()}
+                  >
                     {launching ? 'Starting…' : 'Run in worktree'}
                   </button>
-                  <span>{attachments.length || activeSkills.length
-                    ? 'Remove attachments and skills to run separately.'
-                    : 'Uses this draft and committed files. Review changes in Agents.'}</span>
+                  <span>
+                    {attachments.length || activeSkills.length
+                      ? 'Remove attachments and skills to run separately.'
+                      : 'Uses this draft and committed files. Review changes in Agents.'}
+                  </span>
                 </div>
               )}
               {launchError && <p role="alert">{launchError}</p>}
@@ -1591,9 +1639,23 @@ export function ChatPanel({
                     disabled={streaming}
                     onChange={(e) => {
                       const value = e.target.value
-                      if (executionPolicy(executionSettings, value) === 'auto-any' && selectedModel !== 'auto-any') {
-                        const providers = [...new Set(models.filter(m => m.source === 'connection' && m.ready).map(m => m.connectionId || m.provider || m.name))]
-                        if (!window.confirm(`Allow Auto to send prompts and project context to connected providers? Available connections: ${providers.join(', ') || 'none currently available'}.`)) return
+                      if (
+                        executionPolicy(executionSettings, value) === 'auto-any' &&
+                        selectedModel !== 'auto-any'
+                      ) {
+                        const providers = [
+                          ...new Set(
+                            models
+                              .filter((m) => m.source === 'connection' && m.ready)
+                              .map((m) => m.connectionId || m.provider || m.name)
+                          )
+                        ]
+                        if (
+                          !window.confirm(
+                            `Allow Auto to send prompts and project context to connected providers? Available connections: ${providers.join(', ') || 'none currently available'}.`
+                          )
+                        )
+                          return
                       }
                       onModelChange(value)
                     }}

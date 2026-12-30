@@ -1,6 +1,6 @@
 # Account sync
 
-When you sign in to an EricServic.es account (Settings → Account), Eris syncs your settings, projects, chats and skills to your profile, and reports usage. This page is the server contract for those endpoints on www.ericservic.es.
+Signing in under Settings → Account enables account usage reporting and Eris Cloud. Automatic profile sync starts disabled for new users. Enable it separately to sync at login and once per minute. A manual sync can transfer data even when automatic sync is off. Local-model conversations may contain code and saved thinking text. Review the included projects and chats before uploading.
 
 ## Profile sync, version 2
 
@@ -20,7 +20,19 @@ On a new computer, Eris creates private project metadata folders, restores chats
 
 Pull first. Echo the exact `updatedAt` string from the response as `clientUpdatedAt` on the next push. Initial creation may omit the version. Existing rows require an exact version; missing or stale versions return HTTP 409 with the current settings, bundle, and version. Compare the full opaque string rather than converting it to milliseconds. Updates lock the owner's row inside a transaction, including simultaneous initial writes.
 
-Older settings / skills clients remain supported. A missing bundle collection preserves its saved value; an explicitly supplied empty collection clears it on the server. Desktop restoration merges projects and chats without deleting local-only records, and preserves a more recently edited local conversation. Diverged message histories are saved as separate chats labeled “other device”. Deletions are not propagated as tombstones. Skills are restored by ID. Desktop sync runs on sign-in, manually, and once per minute while account sync is enabled; local paths and credentials are retained.
+Older settings / skills clients remain supported. A missing bundle collection preserves its saved value; an explicitly supplied empty collection clears it on the server. Desktop restoration merges projects and chats without deleting local-only records, and preserves a more recently edited local conversation. Diverged message histories are saved as separate chats labeled “other device”. Skills are restored by ID.
+
+### Device exclusions and deletion
+
+Account settings let you exclude projects and individual chats on this device. Excluded records stay out of local export and import. The upload preserves previously saved server copies, including disconnected projects. Re-enable and pull before pushing changes to a previously excluded record. New records are included by default. Exclusion does not erase previously uploaded content.
+
+For linked profiles, deleting here records a local marker. Deleting everywhere adds a versioned marker in the optional `bundle.deletedChats` array. Each contains a project identity, chat ID, digest of the reviewed conversation, deletion time and device acknowledgements. Only a matching version is removed during reconciliation. Independent edits are retained. Other devices must support these markers and the server must round-trip them. Older clients or servers may restore a conversation. Project metadata and skills have no deletion markers.
+
+The client checks chat revisions against previously exported content fingerprints and skips unchanged uploads. Version 2 still reads a full server bundle and sends an entire envelope on change. Large uploads report the largest section. An interrupted transfer retries the envelope.
+
+### Usage retries
+
+Usage events are queued by account and day on disk. A stable `eventId` is retained on retry. The [reference endpoint](../cloud-agent/website-stubs/api/eris/v1/usage.php) checks event IDs while holding the store lock. Deploy compatible deduplication on the service before relying on exactly-once accounting after ambiguous network failures.
 
 The Eris desktop changes require a new desktop build. Deploying the PHP API alone does not add project uploads to older Eris binaries.
 

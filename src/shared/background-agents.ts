@@ -47,6 +47,7 @@ export interface BackgroundJob {
   id: string
   workspacePath: string
   worktreePath: string
+  dependenciesMode?: 'linked' | 'isolated' | 'missing'
   branch: string
   goal: string
   /** Resolved execution model saved before admission. */

@@ -1,280 +1,11 @@
-import { spawn } from 'child_process'
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'fs'
-import { join, relative, sep } from 'path'
+import { readFileSync, existsSync, lstatSync } from 'fs'
 import { resolveInWorkspace, toWorkspaceRelative } from './workspace-fs'
-import { buildWorkspaceProcessEnv } from './workspace-env'
+import { walkFiles, runRg } from './workspace-scan'
+export { workspaceGrep, workspaceGlob, type SearchHit } from './workspace-scan'
 import { cosine, hashEmbed } from './hash-embeddings'
 import { HASH_EMBEDDING_SPACE, sameEmbeddingSpace } from '../../../src/shared/embedding-space'
 import { ensureCodeIndexAsync, loadCodeIndex } from './code-index'
-import { DEFAULT_SKIP_DIRS, invalidateWorkspaceIgnoreCache, shouldSkipDir, shouldSkipWorkspacePath } from './workspace-ignore'
-
-const TEXT_EXT = new Set([
-  '.ts',
-  '.tsx',
-  '.js',
-  '.jsx',
-  '.mjs',
-  '.cjs',
-  '.json',
-  '.md',
-  '.css',
-  '.scss',
-  '.html',
-  '.php',
-  '.phtml',
-  '.sql',
-  '.py',
-  '.go',
-  '.rs',
-  '.java',
-  '.kt',
-  '.swift',
-  '.yml',
-  '.yaml',
-  '.toml',
-  '.sh',
-  '.zsh',
-  '.bash',
-  '.env',
-  '.txt',
-  '.svg'
-])
-
-export type SearchHit = {
-  path: string
-  line: number
-  text: string
-}
-
-function isProbablyText(filePath: string): boolean {
-  const lower = filePath.toLowerCase()
-  const dot = lower.lastIndexOf('.')
-  if (dot < 0) return false
-  return TEXT_EXT.has(lower.slice(dot))
-}
-
-function runRg(
-  workspacePath: string,
-  pattern: string,
-  glob?: string,
-  maxResults = 40,
-  timeoutMs = 15_000
-): Promise<SearchHit[] | null> {
-  return new Promise((resolve) => {
-    const args = [
-      '--json',
-      '--max-count',
-      String(maxResults),
-      '--hidden',
-      '--glob',
-      '!node_modules',
-      '--glob',
-      '!.git',
-      '--glob',
-      '!out',
-      '--glob',
-      '!dist'
-    ]
-    for (const dir of DEFAULT_SKIP_DIRS) args.push('--glob', `!**/${dir}/**`)
-    if (glob) args.push('--glob', glob)
-    args.push('--', pattern, '.')
-    const child = spawn('rg', args, {
-      cwd: workspacePath,
-      env: buildWorkspaceProcessEnv(workspacePath)
-    })
-    let stdout = ''
-    let stoppedAtLimit = false
-    const timer = setTimeout(() => {
-      stoppedAtLimit = true
-      child.kill('SIGTERM')
-    }, timeoutMs)
-    child.stdout.on('data', (d) => {
-      if (stoppedAtLimit) return
-      stdout += String(d)
-      if (stdout.length > 2_000_000) {
-        stoppedAtLimit = true
-        child.kill('SIGTERM')
-      }
-    })
-    child.on('error', () => {
-      clearTimeout(timer)
-      resolve(null)
-    })
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      if (code !== 0 && code !== 1 && !stoppedAtLimit) {
-        resolve(null)
-        return
-      }
-      const hits: SearchHit[] = []
-      for (const line of stdout.split('\n')) {
-        if (!line.trim()) continue
-        try {
-          const row = JSON.parse(line) as {
-            type?: string
-            data?: {
-              path?: { text?: string }
-              line_number?: number
-              lines?: { text?: string }
-            }
-          }
-          if (row.type !== 'match' || !row.data?.path?.text) continue
-          if (shouldSkipWorkspacePath(workspacePath, row.data.path.text)) continue
-          hits.push({
-            path: row.data.path.text.split(sep).join('/'),
-            line: row.data.line_number || 0,
-            text: (row.data.lines?.text || '').replace(/\n$/, '')
-          })
-          if (hits.length >= maxResults) break
-        } catch {
-          // skip
-        }
-      }
-      resolve(hits)
-    })
-  })
-}
-
-function walkFiles(root: string, dir: string, out: string[], maxFiles: number): void {
-  if (out.length >= maxFiles) return
-  let entries: string[]
-  try {
-    entries = readdirSync(dir)
-  } catch {
-    return
-  }
-  for (const name of entries) {
-    if (out.length >= maxFiles) return
-    if (name === '.DS_Store') continue
-    const full = join(dir, name)
-    let st
-    try {
-      // A link may point outside the workspace; never follow one (#306 IW-03), as rg and
-      // the workspace index already do not.
-      st = lstatSync(full)
-    } catch {
-      continue
-    }
-    if (st.isSymbolicLink()) continue
-    const rel = relative(root, full).split(sep).join('/')
-    if (st.isDirectory()) {
-      if (shouldSkipDir(root, name, rel)) continue
-      walkFiles(root, full, out, maxFiles)
-    } else if (
-      st.isFile() &&
-      st.size < 1_500_000 &&
-      isProbablyText(full) &&
-      !shouldSkipWorkspacePath(root, rel, false)
-    ) {
-      out.push(full)
-    }
-  }
-}
-
-function fallbackGrep(
-  workspacePath: string,
-  pattern: string,
-  globHint?: string,
-  maxResults = 40
-): SearchHit[] {
-  let re: RegExp
-  try {
-    re = new RegExp(pattern, 'i')
-  } catch {
-    re = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
-  }
-  const files: string[] = []
-  walkFiles(workspacePath, workspacePath, files, 4000)
-  const hits: SearchHit[] = []
-  for (const abs of files) {
-    const rel = relative(workspacePath, abs).split(sep).join('/')
-    if (globHint) {
-      const needle = globHint.replace(/^\*\./, '.').replace(/\*/g, '')
-      if (needle && !rel.includes(needle.replace(/^\./, ''))) {
-        // rough filter: extension or substring
-        if (globHint.startsWith('*.') && !rel.endsWith(globHint.slice(1))) continue
-      }
-    }
-    let content: string
-    try {
-      content = readFileSync(abs, 'utf8')
-    } catch {
-      continue
-    }
-    const lines = content.split('\n')
-    for (let i = 0; i < lines.length; i++) {
-      if (!re.test(lines[i]!)) continue
-      hits.push({ path: rel, line: i + 1, text: lines[i]!.slice(0, 240) })
-      if (hits.length >= maxResults) return hits
-    }
-  }
-  return hits
-}
-
-export async function workspaceGrep(
-  workspacePath: string,
-  pattern: string,
-  options?: { glob?: string; maxResults?: number }
-): Promise<{ ok: boolean; detail: string; hits: SearchHit[] }> {
-  if (!pattern.trim()) {
-    return { ok: false, detail: 'pattern is required', hits: [] }
-  }
-  resolveInWorkspace(workspacePath, '.')
-  const maxResults = options?.maxResults ?? 40
-  const rgHits = await runRg(workspacePath, pattern, options?.glob, maxResults)
-  const hits = rgHits ?? fallbackGrep(workspacePath, pattern, options?.glob, maxResults)
-  if (hits.length === 0) {
-    return {
-      ok: true,
-      detail: `No matches for /${pattern}/${options?.glob ? ` in ${options.glob}` : ''}`,
-      hits
-    }
-  }
-  const detail = hits.map((h) => `${h.path}:${h.line}: ${h.text}`).join('\n')
-  return {
-    ok: true,
-    detail: `${hits.length} hit(s)${rgHits ? ' (rg)' : ' (scan)'}:\n${detail}`,
-    hits
-  }
-}
-
-export function workspaceGlob(
-  workspacePath: string,
-  pattern: string,
-  maxResults = 80
-): { ok: boolean; detail: string; paths: string[] } {
-  const raw = pattern.trim() || '**/*'
-  resolveInWorkspace(workspacePath, '.')
-  const files: string[] = []
-  walkFiles(workspacePath, workspacePath, files, 8000)
-
-  // Simple glob: support *, **, and extension filters
-  const escaped = raw
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*\*/g, '::DS::')
-    .replace(/\*/g, '[^/]*')
-    .replace(/::DS::/g, '.*')
-  let re: RegExp
-  try {
-    re = new RegExp(`^${escaped}$`, 'i')
-  } catch {
-    re = /.*/
-  }
-
-  const paths: string[] = []
-  for (const abs of files) {
-    const rel = toWorkspaceRelative(workspacePath, abs)
-    if (re.test(rel) || re.test(rel.split('/').pop() || '')) {
-      paths.push(rel)
-      if (paths.length >= maxResults) break
-    }
-  }
-  return {
-    ok: true,
-    detail: paths.length === 0 ? `No files matching ${raw}` : paths.map((p) => p).join('\n'),
-    paths
-  }
-}
+import { invalidateWorkspaceIgnoreCache, shouldSkipWorkspacePath } from './workspace-ignore'
 
 function yieldEventLoop(): Promise<void> {
   return new Promise((r) => setImmediate(r))
@@ -295,11 +26,14 @@ export type RetrieveResult = {
 }
 
 type RankedFile = { path: string; score: number }
-const retrieveCache = new Map<string, {
-  at: number
-  ranked: RankedFile[]
-  provenance: NonNullable<RetrieveResult['provenance']>
-}>()
+const retrieveCache = new Map<
+  string,
+  {
+    at: number
+    ranked: RankedFile[]
+    provenance: NonNullable<RetrieveResult['provenance']>
+  }
+>()
 const RETRIEVE_CACHE_MS = 60_000
 
 export function invalidateWorkspaceSearchCache(workspacePath: string): void {
@@ -330,13 +64,17 @@ function retrievalSnippet(content: string, terms: string[]) {
   const snippet = selected
     .map((line, index) => `${start + index + 1}: ${line}`)
     .join('\n')
-    .slice(0, 500).trimEnd()
+    .slice(0, 500)
+    .trimEnd()
   return { snippet, startLine: start + 1, endLine: start + snippet.split('\n').length }
 }
 
 /** Cache rankings only. Permissions, ignore rules and file contents can change between calls. */
 function renderMatches(
-  root: string, ranked: RankedFile[], terms: string[], maxFiles: number,
+  root: string,
+  ranked: RankedFile[],
+  terms: string[],
+  maxFiles: number,
   provenance: NonNullable<RetrieveResult['provenance']>
 ): RetrieveResult {
   invalidateWorkspaceIgnoreCache(root)
@@ -358,7 +96,10 @@ function renderMatches(
   }
   const detail = excerpts.join('\n\n') || 'No relevant files found'
   return {
-    ok: true, ranges, paths: ranges.map((item) => item.path), provenance,
+    ok: true,
+    ranges,
+    paths: ranges.map((item) => item.path),
+    provenance,
     detail: `[Retrieval: local lexical/path/symbol + hash128; no learned semantic model; no remote transfer${provenance.fallback ? '; ' + provenance.fallback : ''}]\n${detail}`
   }
 }
@@ -437,7 +178,8 @@ export async function retrieveContextAsync(
   const normalizedQuery = [...terms].sort().join(' ')
   const cacheKey = `${workspacePath}\0${normalizedQuery}\0${maxFiles}`
   const hit = retrieveCache.get(cacheKey)
-  if (hit && Date.now() - hit.at < RETRIEVE_CACHE_MS) return renderMatches(workspacePath, hit.ranked, terms, maxFiles, hit.provenance)
+  if (hit && Date.now() - hit.at < RETRIEVE_CACHE_MS)
+    return renderMatches(workspacePath, hit.ranked, terms, maxFiles, hit.provenance)
   if (terms.length === 0) {
     return { ok: true, detail: '(no retrieval terms)', paths: [] }
   }

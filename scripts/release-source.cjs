@@ -121,7 +121,23 @@ async function manifest(dir) {
   if (!assets.length) throw new Error('No release assets')
   const { verifyDistributable } = require('./verify-distributable.cjs')
   for (const { name } of assets) {
-    if (/\.(exe|zip|dmg)$/.test(name)) verifyDistributable(path.resolve(dir, name))
+    if (/\.(exe|zip|dmg)$/.test(name)) {
+      verifyDistributable(path.resolve(dir, name))
+      const asset = assets.find((a) => a.name === name)
+      asset.signatureVerification = {
+        checkedAt: new Date().toISOString(),
+        verifier:
+          platform === 'win'
+            ? 'Authenticode and trusted timestamp'
+            : 'codesign, stapler and Gatekeeper',
+        identitySha256: hash(
+          (platform === 'win' ? process.env.WINDOWS_SIGNER_THUMBPRINT : process.env.APPLE_TEAM_ID)
+            .trim()
+            .toUpperCase()
+        ),
+        passed: true
+      }
+    }
   }
   const signing = 'signed'
   fs.writeFileSync(

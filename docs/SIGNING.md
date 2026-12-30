@@ -101,3 +101,23 @@ spctl -a -vv dist/mac-arm64/Eris.app
 ## Verification boundary
 
 The release workflow selects configured certificate inputs and records signing state in per-platform provenance. Repository configuration does not establish that the secrets exist, a notarization succeeded, or an installed update was accepted by Gatekeeper/SmartScreen. Verify those properties on the actual artifact and target OS. Never commit certificate exports, passwords or local signing scratch files. See [release/update design](UPDATES.md) for immutable-source and manual-install fallback behavior.
+
+## Independent acceptance evidence
+
+The platform release manifest records the source, resolved tag, lockfile, asset hashes and successful signature checks. The configured signer identifier is uppercased, trimmed and hashed with SHA-256 before recording. A valid signature alone gives no evidence about installation or upgrades.
+
+On each supported host, record the installer name and SHA-256 from the verified download. Prepare a separate JSON report with `platform` (`win` or `mac`), `tag`, `sourceSha`, `installer`, `sha256` and `checks`. Provide one distinct local log per check. Each entry needs `passed: true`, the relative filename `log`, and the file's `sha256`.
+
+- `standardUserInstall` covers first launch as a standard user.
+- `upgrade` covers an upgrade from the previous supported version and preservation of user data.
+- `signerRotation` covers the expected identity transition and rejection of an unexpected signer.
+- `staleFeed` checks rejection of stale update metadata.
+- `rollback` covers recovery from a failed upgrade.
+
+Run `node scripts/acceptance-evidence.cjs manifest.json report.json` with the logs beside the report. Store the validated result with the independent QA record. The validator checks report consistency and log hashes. The platform operator remains responsible for running and observing the checks.
+
+## Private dependency review
+
+Run `node scripts/dependency-inventory.cjs` for a normalized lockfile inventory. Supply a private JSON array of exported Dependabot alerts and an optional JSON ownership map as positional arguments. Keep those files and output private. Match open alerts by advisory, manifest, installed location and affected version. Review unresolved alerts separately. Ownership entries use the emitted `key` and may specify `owner`, `remediation`, `reason` and `exceptionUntil`. Exceptions expire and require a reason and owner.
+
+Compare desktop candidates against the packaged files on each OS. Electron, build tooling and the retired worker have separate scopes. A lockfile inventory alone cannot establish shipped exposure or close alerts. Check the release source SHA and lockfile digest alongside CI results.

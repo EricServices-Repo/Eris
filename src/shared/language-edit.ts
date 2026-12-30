@@ -5,6 +5,7 @@ export type LanguageEditInput = {
   params: Record<string, unknown>
 }
 export type LanguageEditPreview = {
+  files?: Array<{ path: string; before: string; after: string }>
   id?: string
   title: string
   path?: string

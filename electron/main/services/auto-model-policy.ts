@@ -200,13 +200,18 @@ export async function chooseExecutionModel(
       basis = 'telemetry'
     } else {
       const { bestEvalModelForIntent } = await import('./eval-store')
-      const evaluated = bestEvalModelForIntent(
-        intent,
-        refs,
-        settings.evals.minRuns,
-        undefined,
-        settings
-      )
+      let evaluated: string | null = null
+      try {
+        evaluated = bestEvalModelForIntent(
+          intent,
+          refs,
+          settings.evals.minRuns,
+          undefined,
+          settings
+        )
+      } catch {
+        /* A damaged optional score store must not block model selection. */
+      }
       if (evaluated && refs.includes(evaluated)) {
         model = evaluated
         basis = 'eval'
@@ -292,6 +297,25 @@ export async function chooseExecutionModel(
   for (const c of eligible) {
     c.reason += `; ${c.capabilities}`
     if (preferenceWeights.get(c.model)) c.reason += ' · preferred by settings'
+  }
+  if (winner && basis !== 'profile') {
+    try {
+      const sample =
+        basis === 'eval'
+          ? (await import('./eval-store')).routingEvalEvidence(settings, model, intent)
+          : (await import('./agent-telemetry'))
+              .getTelemetryRecords()
+              .find((r) => r.model === model && r.intent === intent)
+      if (sample?.updatedAt)
+        winner.reason =
+          sample.runs +
+          ' runs · latest ' +
+          new Date(sample.updatedAt).toISOString() +
+          ' · ' +
+          winner.reason
+    } catch {
+      /* Optional diagnostics should not change the decision. */
+    }
   }
   return { model, basis, policy, candidates }
 }

@@ -33,6 +33,7 @@ import { isSharedModelPath } from './paths'
 import { logError, logInfo, logWarn } from './logger'
 import { applyLlamaGpuPreference, noteLlamaBackend, type LlamaGpuBackend } from './gpu-accel'
 import { getResolvedSettings } from './settings'
+import { createChatContext } from './vram-fit'
 import { clearLoadedModel, recordLoadedModel, updateLoadedAllocation } from './model-runtime'
 import {
   allocationFacts,
@@ -295,6 +296,7 @@ type WorkerMsg = {
   gpuLayers?: number
   totalLayers?: number
   kvBytes?: number
+  sequences?: number
   placement?: ModelPlacement
 }
 
@@ -369,7 +371,12 @@ function ensureLlamaChild(): Promise<void> {
           ) as WorkerMsg
           if (msg?.type !== 'context-allocated' || llamaChild !== child) return
           const { contextSize, trainContextSize, kvBytes } = msg
-          updateLoadedAllocation({ contextSize, trainContextSize, kvBytes })
+          updateLoadedAllocation({
+            contextSize,
+            trainContextSize,
+            kvBytes,
+            sequences: msg.sequences
+          })
         })
         child.on('exit', (code) => {
           settle(new LocalModelWorkerError(`exited during startup (${String(code)})`))
@@ -519,6 +526,11 @@ function logPlacement(modelPath: string, placement: ModelPlacement) {
     })
 }
 
+function secondSequenceEnabled() {
+  const policy = getResolvedSettings(appState.currentWorkspace).agent
+  return Boolean(policy?.retainLocalSequence && policy?.retainSecondSequence)
+}
+
 async function ensureRuntimeInProcess(
   modelPath: string,
   entry: BuiltinModelManifestEntry,
@@ -570,7 +582,14 @@ async function ensureRuntimeInProcess(
     try {
       placed = await placeModel({
         load: (options) => llama.loadModel(options),
-        createContext: (loaded, options) => loaded.createContext(options),
+        createContext: (loaded, options) =>
+          createChatContext(
+            (o) => loaded.createContext(o),
+            options,
+            loaded,
+            () => llama.getVramState(),
+            llama.gpu !== false && secondSequenceEnabled()
+          ),
         disposeModel: async (loaded) => {
           await loaded.dispose?.()
         },
@@ -738,8 +757,14 @@ async function ensureWorkerModel(
     const { contextSize, trainContextSize, gpuLayers, totalLayers, kvBytes, placement } = result
     if (placement) logPlacement(modelPath, placement)
     recordLoadedModel({
-      ref: entry.ref, requestedContext, contextSize: contextSize ?? 0, trainContextSize,
-      gpuLayers, totalLayers, kvBytes,
+      ref: entry.ref,
+      requestedContext,
+      contextSize: contextSize ?? 0,
+      trainContextSize,
+      gpuLayers,
+      totalLayers,
+      kvBytes,
+      sequences: result.sequences,
       device: gpuStatus.backendDeviceName ?? gpuStatus.backend?.toString(),
       placementSteps: placement?.steps
     })
@@ -761,8 +786,13 @@ async function ensureWorkerModel(
   // A stopped caller no longer awaits the shared load; handle failures independently.
   void record.done.catch(() => undefined)
   postToWorker({
-    type: 'load', modelPath, contextSize: plan.target, contextMin: plan.min, requestId,
+    type: 'load',
+    modelPath,
+    contextSize: plan.target,
+    contextMin: plan.min,
+    requestId,
     preferEgpu,
+    secondSequence: secondSequenceEnabled(),
     allowCpuSpill: getResolvedSettings(appState.currentWorkspace).models.allowCpuSpill !== false,
     gpu: 'auto'
   })

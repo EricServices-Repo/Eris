@@ -1,5 +1,6 @@
 import { ipcMain, shell } from 'electron'
 import os from 'os'
+import { isDeepStrictEqual } from 'node:util'
 import { getResolvedSettings, setSettings } from '../services/settings'
 import {
   applyProfileBundle,
@@ -28,10 +29,12 @@ import {
   enableErisCloudAfterSignIn,
   setErisCloudEnabled
 } from '../services/eris-cloud-connection'
+import { existsSync } from 'fs'
 import { appState } from '../app-state'
 import { getSecret, storeSecret } from './shared'
 
 export function registerEricServicesIpc(): void {
+  let syncNotice = ''
   let backgroundSyncRunning = false
   const profileTimer = setInterval(() => {
     const settings = getResolvedSettings(appState.currentWorkspace)
@@ -43,9 +46,14 @@ export function registerEricServicesIpc(): void {
       return
     backgroundSyncRunning = true
     void (async () => {
-      await syncEricServicesProfile('bidirectional')
+      const result = await syncEricServicesProfile('bidirectional')
+      syncNotice = result.ok
+        ? result.changes?.filter((c) => c.startsWith('Skipped')).join(' ') || ''
+        : result.error || 'Sync failed'
     })()
-      .catch(() => undefined)
+      .catch((error) => {
+        syncNotice = String(error)
+      })
       .finally(() => {
         backgroundSyncRunning = false
       })
@@ -55,15 +63,20 @@ export function registerEricServicesIpc(): void {
   ipcMain.handle('ericServices:status', async (_e, opts?: { cached?: boolean }) => {
     const settings = getResolvedSettings(appState.currentWorkspace)
     const token = settings.ericServices.tokenRef ? getSecret(settings.ericServices.tokenRef) : null
-    const base = buildEricServicesStatus(settings, Boolean(token))
+    const base = { ...buildEricServicesStatus(settings, Boolean(token)), syncNotice }
     if (opts?.cached || !token || !settings.ericServices.linked) return base
     const me = await ericServicesFetchMe(settings.ericServices.apiBase, token)
     const stillCurrent = () => {
       const current = getResolvedSettings(appState.currentWorkspace).ericServices
-      return current.linked && current.apiBase === settings.ericServices.apiBase &&
-        current.tokenRef === settings.ericServices.tokenRef && getSecret(current.tokenRef) === token
+      return (
+        current.linked &&
+        current.apiBase === settings.ericServices.apiBase &&
+        current.tokenRef === settings.ericServices.tokenRef &&
+        getSecret(current.tokenRef) === token
+      )
     }
-    if (!stillCurrent()) return buildEricServicesStatus(getResolvedSettings(appState.currentWorkspace), false)
+    if (!stillCurrent())
+      return buildEricServicesStatus(getResolvedSettings(appState.currentWorkspace), false)
     if (!me.ok) {
       const needsReauth = isEricServicesAuthFailure(me.error, me.status)
       return {
@@ -98,6 +111,7 @@ export function registerEricServicesIpc(): void {
     }
     return {
       ...buildEricServicesStatus(getResolvedSettings(appState.currentWorkspace), true),
+      syncNotice,
       profile: me.profile ?? null,
       hostedAllowance: stillCurrent() ? me.hostedModels?.allowance : undefined
     }
@@ -353,15 +367,77 @@ export function registerEricServicesIpc(): void {
       return { ok: false, error: 'Sign in to EricServic.es first' }
     }
 
+    const { deletionLedger, chatVersion } = await import('../services/profile-deletions')
+    const ledger = settings.ericServices.username ? deletionLedger(settings.ericServices) : null
+    const { excludedChats = [], excludedProjects = [] } = settings.ericServices
+    const sameAccount = () => {
+      const current = getResolvedSettings(appState.currentWorkspace).ericServices
+      return (
+        isDeepStrictEqual(current.excludedChats ?? [], excludedChats) &&
+        isDeepStrictEqual(current.excludedProjects ?? [], excludedProjects) &&
+        current.linked &&
+        current.username === settings.ericServices.username &&
+        current.apiBase === settings.ericServices.apiBase &&
+        current.tokenRef &&
+        getSecret(current.tokenRef) === token
+      )
+    }
+    const reconcile = async (
+      bundle: Awaited<ReturnType<typeof ericServicesPullSettings>>['bundle']
+    ) => {
+      if (!sameAccount()) throw new Error('Account changed before sync')
+      if (!bundle) return bundle
+      const include = (chat: { id: string }) => !excludedChats.includes(chat.id)
+      bundle = {
+        ...bundle,
+        chats: bundle.chats?.filter(include),
+        projects: bundle.projects
+          ?.filter((p) => !excludedProjects.includes(p.id))
+          .map((p) => ({ ...p, chats: p.chats.filter(include) }))
+      }
+      if (!ledger) return bundle
+      ledger.merge(bundle.deletedChats)
+      if (!appState.chatStreamActive && ledger.state.everywhere.length) {
+        const { getChat, deleteChat } = await import('../services/chats')
+        const { getAppState } = await import('../services/workspace')
+        const { deleteConversationEvidence } = await import('./storage')
+        const { removeQueuedChat } = await import('../services/queued-chat')
+        const workspaces = getAppState().workspaces
+        for (const m of ledger.state.everywhere) {
+          if (
+            m.acknowledged.includes(ledger.state.device) ||
+            excludedChats.includes(m.chat) ||
+            (m.project && excludedProjects.includes(m.project))
+          )
+            continue
+          const root = m.project === null ? null : workspaces.find((w) => w.id === m.project)?.path
+          if (root === undefined || (root && !existsSync(root))) continue
+          const local = await getChat(root, m.chat)
+          if (!sameAccount() || appState.chatStreamActive) break
+          if (local && chatVersion(local) === m.digest) {
+            deleteConversationEvidence(root, m.chat)
+            await deleteChat(root, m.chat)
+            removeQueuedChat(root, m.chat)
+          }
+          if (m.acknowledged.length < 128) m.acknowledged.push(ledger.state.device)
+        }
+        ledger.save()
+      }
+      return ledger.filter(bundle)
+    }
+    let previous: Awaited<ReturnType<typeof ericServicesPullSettings>>['bundle']
     if (direction === 'pull' || direction === 'bidirectional') {
       const remote = await ericServicesPullSettings(settings.ericServices.apiBase, token)
       if (!remote.ok) return { ok: false, error: remote.error, direction: 'pull' }
+      previous = remote.bundle
+      const filtered = await reconcile(previous)
       const remoteAt = remote.updatedAt || ''
       const localAt = settings.ericServices.lastSyncedAt || ''
       const remoteNewer = Boolean(remoteAt) && remoteAt !== localAt
-      const applied = remoteNewer
-        ? await applyProfileBundle(remote.bundle)
-        : { settings: null, skillsImported: 0, projectsImported: 0, chatsImported: 0 }
+      const applied =
+        remoteNewer || direction === 'pull'
+          ? await applyProfileBundle(filtered)
+          : { settings: null, skillsImported: 0, projectsImported: 0, chatsImported: 0 }
       const settingsPatch = applied.settings || remote.settings
       if (settingsPatch && Object.keys(settingsPatch).length > 0 && remoteNewer) {
         const localResolved = getResolvedSettings(appState.currentWorkspace)
@@ -448,7 +524,32 @@ export function registerEricServicesIpc(): void {
 
     const resolved = getResolvedSettings(appState.currentWorkspace)
     const local = buildSyncableSettings(resolved)
-    const bundle = await buildProfileBundle(resolved)
+    if (direction === 'push') {
+      const remote = await ericServicesPullSettings(settings.ericServices.apiBase, token)
+      if (!remote.ok) return { ok: false, error: remote.error || 'Cannot preserve remote projects' }
+      previous = remote.bundle
+      await reconcile(previous)
+    }
+    const deferred: string[] = []
+    const localBundle = await buildProfileBundle(resolved, previous, deferred)
+    const bundle = ledger?.filter(localBundle, previous ?? null) ?? localBundle
+    const current = getResolvedSettings(appState.currentWorkspace).ericServices
+    if (
+      !sameAccount() ||
+      !current.linked ||
+      current.apiBase !== settings.ericServices.apiBase ||
+      !current.tokenRef ||
+      getSecret(current.tokenRef) !== token ||
+      (direction === 'bidirectional' &&
+        current.syncEnabled === false &&
+        settings.ericServices.syncEnabled)
+    )
+      return { ok: false, error: 'Account or sync settings changed' }
+    if (
+      previous &&
+      isDeepStrictEqual(JSON.parse(JSON.stringify(previous)), JSON.parse(JSON.stringify(bundle)))
+    )
+      return { ok: true, direction, changes: ['Already up to date', ...deferred] }
     const pushed = await ericServicesPushSettings(
       settings.ericServices.apiBase,
       token,
@@ -459,7 +560,7 @@ export function registerEricServicesIpc(): void {
     if (!pushed.ok) {
       // Conflict: remote newer — pull instead when bidirectional
       if (direction === 'bidirectional' && (pushed.bundle || pushed.settings)) {
-        const applied = await applyProfileBundle(pushed.bundle)
+        const applied = await applyProfileBundle(await reconcile(pushed.bundle))
         const settingsPatch = applied.settings || pushed.settings
         const localResolved = getResolvedSettings(appState.currentWorkspace)
         const changes = settingsPatch
@@ -509,7 +610,7 @@ export function registerEricServicesIpc(): void {
       ok: true,
       direction: 'push',
       updatedAt: pushed.updatedAt,
-      changes: ['Pushed this device’s settings to EricServic.es'],
+      changes: ['Pushed this device’s settings to EricServic.es', ...deferred],
       missingKeys: missingKeys(),
       status: buildEricServicesStatus(getResolvedSettings(appState.currentWorkspace), true)
     }

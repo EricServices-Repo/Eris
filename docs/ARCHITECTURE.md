@@ -53,7 +53,7 @@ Everything starts in `ipcMain.handle('chat:stream')` in [`chat-stream.ts`](../el
 
 1. **Validate.** The message must come from the main window's top frame, parse against the submission schema, and belong to a thread in the current workspace.
 2. **Admit.** `admitChatJob` writes a job record before any work starts. Sending the same `requestId` again reattaches instead of running twice.
-3. **Queue.** `ForegroundTasks` is a first-in, first-out queue: one task runs at a time, and up to 50 can wait. A task leaves the queue only when its work function returns.
+3. **Queue.** `ForegroundTasks` admits independent work up to `agent.maxConcurrentTasks` (three by default, range 1–8). The queue holds at most 50 tasks including admitted work. Conflicts preserve arrival order. A waiting writer blocks later conflicting reads, and each thread runs in order. Local inference has a separate admission limit.
 4. **Load history.** Main saves the user message and loads recent history itself. The renderer's copy of the transcript is never trusted as the source.
 5. **Plan the turn.** `planInitialChatTurn` classifies intent (`answer`, `capability`, `explore`, `plan`, `edit`, `review`, `verify`, `run`), picks a role and a model, and sets a tool ceiling (`none`, `read`, `edit`, `full`). `resolveChatTurnContract` then binds references such as "those files" and builds the **TaskContract**: what was requested, where the result goes, and what the task may do.
 6. **Prepare the model.** After intake, the model window is prepared. For a local GGUF model, `prepareContextBudget` loads it so the prompt is packed to the context that was actually allocated.
@@ -106,7 +106,7 @@ The orchestrator is shown as **Agent**. Its stored id stays `composer`, so exist
 
 `delegate_to_agent` starts a child task.
 
-- **Inline children** (in a chat run) run one at a time in the same workspace, with nested delegation turned off.
+- **Inline children** cannot delegate. Two independent read-only reviewers may overlap on eligible remote backends. Requests with edits, native local inference or dependent work stay ordered.
 - **Background children** run in their own git worktrees, with persistent job records.
 
 A child's authority is the intersection of its assignment and its parent's. Required constraints travel in the child's task block: at most 12, of up to 300 characters each. A task tree is capped at depth 4, 16 agents, 600 steps and 60 minutes. Results come back as outcome receipts that separate observed changes, checks, unverified claims and failures.
@@ -155,7 +155,7 @@ Permission layers, from widest to narrowest:
 1. Chat mode (**Ask** or **Agent**) and the role's tool ceiling.
 2. The TaskContract's authority for this request.
 3. The tool gateway, on every call: is the tool allowed, is the path inside the project, and was the file read and not changed since.
-4. Command approval (`agent.commandApproval`, `ask` by default). A short list of inspection commands runs without asking; other commands, pushes and MCP calls ask, and "Always allow" is remembered per workspace.
+4. Command approval defaults to `ask`. Recognized inspections and remembered grants bypass the prompt. `strict` asks every time, and `auto` skips prompts for commands, pushes and MCP calls. Other task permissions still apply. Agent edits reach disk before Keep or Undo.
 5. The project write lock, so two writers never overlap. It is released while an approval is pending.
 
 File changes are checkpointed with their original contents, so Keep and Undo work per hunk. Commands run as trusted host code in the workspace directory, with owned process groups (POSIX) or a Job Object (Windows). The working directory is not an OS sandbox.
@@ -191,13 +191,13 @@ Per turn, history gets about 10% of the input budget in Agent mode (37.5% for to
 | Git command | 20 s | `git-service.ts` |
 | Grep | 15 s | `workspace-search.ts` |
 | `ask_user` reply | 5 min | `user-question.ts` |
-| Foreground queue | 50 waiting, 1 running | `foreground-tasks.ts` |
+| Foreground queue | 50 total, 3 running by default | `foreground-tasks.ts` |
 | Chat panel message queue | 3 | `ChatPanel.tsx` |
 | Task tree | depth 4, 16 agents, 600 steps, 60 min | `agent-orchestration.ts` |
 
 ## Other subsystems
 
-- **Settings**: defaults, then user (`settings.json` in the app data folder), then workspace (`.eris/settings.json`). Workspace rules live in `.eris/rules/`, and skills in `.eris/skills/` and the user skills folder.
+- **Settings**: defaults, then user (`settings.json` in the app data folder), then workspace (`.eris/settings.json`). Profile upload consent and sync exclusions use user settings only. Workspace rules live in `.eris/rules/`, and skills in `.eris/skills/` and the user skills folder.
 - **Credentials**: held in main, in a local file or the OS vault ([`credential-store.ts`](../electron/main/services/credential-store.ts)). The renderer only learns whether a key exists.
 - **Account and sync**: an EricServic.es sign-in syncs settings, projects, chats and skills, and enables Eris Cloud ([account sync](PROFILE-SYNC.md)).
 - **Images**: a dedicated service with a local Diffusers worker or an Images API ([image generation](image-generation.md)).
@@ -219,3 +219,9 @@ Per turn, history gets about 10% of the input budget in Agent mode (37.5% for to
 | Tools | `electron/main/services/tool-registry.ts`, `agent/execute-tool.ts` |
 | Chat UI | `src/hooks/useChatSession.ts`, `src/features/chat/` |
 | Roles | `resources/agents.json` |
+
+## Package verification
+
+The agent checks the nearest manifest of each directly changed file. For nested packages the prompt includes the directory and command. Nested runs skip automatic installs. For mixed roots Eris can run Node scripts, Go tests, Cargo tests in offline mode and Python pytest. Empty test runs do not contribute passing test evidence.
+
+To select a subset for a particular package, set `agent.verificationByRoot` in the **user** settings. Keys are absolute package directories with forward slashes, such as `C:/Projects/App/services/api`. Values are arrays containing one or more of `node`, `go`, `rust`, `python`. The choice selects fixed adapters. It never accepts arbitrary shell text from project metadata. The normal command policy still applies.

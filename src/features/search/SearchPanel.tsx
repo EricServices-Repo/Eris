@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 type Mode = 'grep' | 'files' | 'symbols'
 
@@ -15,42 +15,73 @@ export function SearchPanel({ open, workspacePath, onClose, onOpenPath }: Props)
   const [glob, setGlob] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [grepHits, setGrepHits] = useState<
-    Array<{ path: string; line: number; text: string }>
-  >([])
+  const [grepHits, setGrepHits] = useState<Array<{ path: string; line: number; text: string }>>([])
   const [paths, setPaths] = useState<string[]>([])
   const [symbols, setSymbols] = useState<
     Array<{ name: string; kind: string; path: string; line: number }>
   >([])
 
+  const active = useRef<string | undefined>(undefined)
+  const [limit, setLimit] = useState(40)
+  const stop = useCallback(() => {
+    const id = active.current
+    if (id) void window.ide.cancelSearch(id).catch(() => {})
+    active.current = undefined
+  }, [])
+  const revision = useRef(0)
+  useEffect(() => {
+    revision.current++
+    setPaths([])
+    setGrepHits([])
+    setSymbols([])
+    setBusy(false)
+    setError(null)
+    return () => {
+      revision.current++
+      stop()
+    }
+  }, [query, mode, workspacePath, glob, open, stop])
   const run = useCallback(async () => {
     if (!workspacePath || !query.trim()) return
+    stop()
+    const token = ++revision.current
+    setLimit(40)
+    const id = crypto.randomUUID()
+    active.current = id
     setBusy(true)
     setError(null)
     try {
       if (mode === 'grep') {
-        const r = await window.ide.searchGrep(query.trim(), glob.trim() || undefined)
-        if (!r.ok) setError(r.detail)
+        const r = await window.ide.searchGrep(query.trim(), glob.trim() || undefined, id)
+        if (token !== revision.current) return
+        if (!r.ok) setError(r.detail.split('\n')[0] || 'Search failed')
         setGrepHits(r.hits || [])
         setPaths([])
         setSymbols([])
       } else if (mode === 'files') {
-        const r = await window.ide.searchGlob(query.trim())
+        const r = await window.ide.searchGlob(query.trim(), id)
+        if (token !== revision.current) return
+        if (!r.ok) setError(r.detail.split('\n')[0] || 'File search failed')
         setPaths(r.paths || [])
         setGrepHits([])
         setSymbols([])
       } else {
         const r = await window.ide.searchSymbols(query.trim())
+        if (token !== revision.current) return
         setSymbols(r.hits || [])
         setGrepHits([])
         setPaths([])
       }
     } catch (err) {
+      if (token !== revision.current) return
       setError(err instanceof Error ? err.message : 'Search failed')
     } finally {
-      setBusy(false)
+      if (token === revision.current) {
+        active.current = undefined
+        setBusy(false)
+      }
     }
-  }, [workspacePath, query, glob, mode])
+  }, [workspacePath, query, glob, mode, stop])
 
   useEffect(() => {
     if (!open) return
@@ -106,11 +137,7 @@ export function SearchPanel({ open, workspacePath, onClose, onOpenPath }: Props)
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={
-            mode === 'grep'
-              ? 'Search text / regex'
-              : mode === 'files'
-                ? '**/*.tsx'
-                : 'Symbol name'
+            mode === 'grep' ? 'Search text / regex' : mode === 'files' ? '**/*.tsx' : 'Symbol name'
           }
         />
         {mode === 'grep' && (
@@ -124,11 +151,30 @@ export function SearchPanel({ open, workspacePath, onClose, onOpenPath }: Props)
         <button type="submit" className="btn btn-primary" disabled={busy || !query.trim()}>
           {busy ? '…' : 'Search'}
         </button>
+        {busy && (
+          <button
+            className="btn"
+            type="button"
+            onClick={() => {
+              stop()
+              revision.current++
+              setBusy(false)
+              setError('Search cancelled')
+            }}
+          >
+            Stop
+          </button>
+        )}
       </form>
       {error && <div className="git-error">{error}</div>}
+      {Math.max(grepHits.length, paths.length, symbols.length) > limit && (
+        <button type="button" className="btn" onClick={() => setLimit((n) => n + 40)}>
+          Show more results
+        </button>
+      )}
       <div className="search-results">
         {mode === 'grep' &&
-          grepHits.map((h, i) => (
+          grepHits.slice(0, limit).map((h, i) => (
             <button
               key={`${h.path}:${h.line}:${i}`}
               type="button"
@@ -142,18 +188,13 @@ export function SearchPanel({ open, workspacePath, onClose, onOpenPath }: Props)
             </button>
           ))}
         {mode === 'files' &&
-          paths.map((p) => (
-            <button
-              key={p}
-              type="button"
-              className="search-hit"
-              onClick={() => onOpenPath(p)}
-            >
+          paths.slice(0, limit).map((p) => (
+            <button key={p} type="button" className="search-hit" onClick={() => onOpenPath(p)}>
               <span className="search-hit-path">{p}</span>
             </button>
           ))}
         {mode === 'symbols' &&
-          symbols.map((s, i) => (
+          symbols.slice(0, limit).map((s, i) => (
             <button
               key={`${s.path}:${s.line}:${i}`}
               type="button"
@@ -166,13 +207,9 @@ export function SearchPanel({ open, workspacePath, onClose, onOpenPath }: Props)
               </span>
             </button>
           ))}
-        {!busy &&
-          !error &&
-          grepHits.length === 0 &&
-          paths.length === 0 &&
-          symbols.length === 0 && (
-            <div className="chat-empty">Enter a query and search the workspace.</div>
-          )}
+        {!busy && !error && grepHits.length === 0 && paths.length === 0 && symbols.length === 0 && (
+          <div className="chat-empty">Enter a query and search the workspace.</div>
+        )}
       </div>
     </div>
   )

@@ -48,9 +48,44 @@ function repositoryFor(project: WorkspaceRecord): string {
     return portableRepositoryUrl(`https://${github.host || 'github.com'}/${github.repository}`)
   return portableRepositoryUrl(project.repositoryUrl || '')
 }
-async function exportChats(path: string | null): Promise<ChatThread[]> {
+type SyncSelection = { excludedProjects?: string[]; excludedChats?: string[] }
+// Keep only fingerprints in memory. Reuse server records only when both revisions match.
+const knownChats = new Map<string, { revision: string; digest: string }>()
+function revision(chat: ChatThread) {
+  return JSON.stringify([
+    chat.id,
+    chat.title,
+    chat.model,
+    chat.createdAt,
+    chat.updatedAt,
+    chat.contextRevision,
+    chat.messageCount
+  ])
+}
+const digest = (chat: ChatThread) => createHash('sha256').update(JSON.stringify(chat)).digest('hex')
+async function exportChats(
+  path: string | null,
+  selection: SyncSelection,
+  previous: ChatThread[] = []
+): Promise<ChatThread[]> {
   const result: ChatThread[] = []
+  const excluded = new Set(selection.excludedChats)
+  const remote = new Map(previous.map((c) => [c.id, c]))
   for (const header of await listChats(path)) {
+    if (excluded.has(header.id)) continue
+    const key = JSON.stringify([path, header.id])
+    const saved = knownChats.get(key)
+    const prior = remote.get(header.id)
+    if (
+      prior &&
+      saved &&
+      header.contextRevision !== undefined &&
+      saved.revision === revision(header) &&
+      saved.digest === digest(prior)
+    ) {
+      result.push(prior)
+      continue
+    }
     const chat = await getChat(path, header.id)
     if (
       !chat ||
@@ -62,7 +97,11 @@ async function exportChats(path: string | null): Promise<ChatThread[]> {
       )
     // Local image paths and runtime tool state are deliberately not exported.
     result.push({
-      ...chat,
+      id: chat.id,
+      title: chat.title,
+      model: chat.model,
+      createdAt: chat.createdAt,
+      updatedAt: chat.updatedAt,
       messages: chat.messages.map(
         ({ id, role, content, thinking, createdAt, agentId, agentName, model }) => ({
           id,
@@ -76,33 +115,55 @@ async function exportChats(path: string | null): Promise<ChatThread[]> {
         })
       )
     })
+    if (knownChats.size >= 10000) knownChats.clear()
+    knownChats.set(key, { revision: revision(chat), digest: digest(result[result.length - 1]) })
   }
+  for (const c of previous) if (excluded.has(c.id)) result.push(c)
   return result
 }
-export async function exportProfileWorkspaces(): Promise<{
+export async function exportProfileWorkspaces(
+  previous?: SyncedProject[],
+  deferred: string[] = [],
+  selection: SyncSelection = {},
+  priorChats: ChatThread[] = []
+): Promise<{
   projects: SyncedProject[]
   chats: ChatThread[]
 }> {
   const projects: SyncedProject[] = []
   for (const project of getAppState().workspaces) {
     if (!validId(project.id)) throw new Error('Project has an invalid sync identity.')
-    if (!existsSync(project.path))
-      throw new Error(
-        `Project “${project.name}” is unavailable. Reconnect its folder before syncing to preserve its chats.`
+    if (selection.excludedProjects?.includes(project.id)) continue
+    if (!existsSync(project.path)) {
+      if (!previous)
+        throw new Error('Reconnect ' + project.name + ' or pull its remote copy before syncing.')
+      const preserved = previous.find((remote) => remote.id === project.id)
+      if (preserved) projects.push(preserved)
+      deferred.push(
+        'Skipped disconnected project ' + project.name + '. Its remote copy was preserved.'
       )
+      continue
+    }
     projects.push({
       id: project.id,
       name: project.name,
       repositoryUrl: repositoryFor(project),
       createdAt: project.createdAt,
       lastOpenedAt: project.lastOpenedAt,
-      chats: await exportChats(project.path),
+      chats: await exportChats(
+        project.path,
+        selection,
+        previous?.find((p) => p.id === project.id)?.chats
+      ),
       skills: listSkills(project.path)
         .filter((s) => s.scope === 'workspace')
         .map(({ id, name, description, body }) => ({ id, name, description, body }))
     })
   }
-  return { projects, chats: await exportChats(null) }
+  for (const remote of previous ?? []) {
+    if (selection.excludedProjects?.includes(remote.id)) projects.push(remote)
+  }
+  return { projects, chats: await exportChats(null, selection, priorChats) }
 }
 async function importChats(path: string | null, chats: ChatThread[]): Promise<number> {
   let imported = 0
@@ -176,6 +237,7 @@ export async function importProfileWorkspaces(
     if (!validId(project.id) || !Array.isArray(project.chats))
       throw new Error('Invalid remote project.')
     let local = workspaces.find((w) => w.id === project.id)
+    if (local && !existsSync(local.path)) continue
     if (!local) {
       const path = join(userDataRoot(), 'synced-projects', project.id)
       mkdirSync(join(path, '.eris'), { recursive: true })
@@ -206,7 +268,7 @@ export async function importProfileWorkspaces(
 /** Remap a restored identity to a folder selected on this computer; keep its conversations. */
 export async function attachRestoredProject(project: WorkspaceRecord, path: string): Promise<void> {
   if (project.path !== path) {
-    await importChats(path, await exportChats(project.path))
+    await importChats(path, await exportChats(project.path, {}))
     for (const skill of listSkills(project.path).filter((s) => s.scope === 'workspace'))
       upsertSkill(path, { ...skill, scope: 'workspace' })
   }

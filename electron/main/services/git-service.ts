@@ -1,3 +1,5 @@
+import { lstat, readFile } from 'node:fs/promises'
+import { createHash } from 'crypto'
 import { spawn } from 'child_process'
 import { existsSync, lstatSync, readFileSync, statSync } from 'fs'
 import { loadCheckpoint } from './checkpoints'
@@ -6,6 +8,7 @@ import { join } from 'path'
 import { activeDiagnosticsScope } from './model-transport'
 
 export interface GitStatusEntry {
+  previousPath?: string
   path: string
   index: string
   worktree: string
@@ -24,7 +27,8 @@ export interface GitStatusResult {
 export function runGit(
   workspacePath: string,
   args: string[],
-  timeoutMs = 20_000
+  timeoutMs = 20_000,
+  input?: string
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   const diagnostics = activeDiagnosticsScope()
   if (diagnostics) {
@@ -40,11 +44,17 @@ export function runGit(
       cwd: workspacePath,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
     })
+    child.stdin.on('error', () => {
+      /* Git reports input failures on stderr. */
+    })
+    child.stdin.end(input)
     let stdout = ''
     let stderr = ''
     const timer = setTimeout(() => {
       child.kill('SIGTERM')
     }, timeoutMs)
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
     child.stdout.on('data', (d) => {
       stdout += String(d)
       if (stdout.length > 2_000_000) child.kill('SIGTERM')
@@ -75,8 +85,14 @@ export async function gitStatus(workspacePath: string): Promise<GitStatusResult>
     }
   }
   const branchRes = await runGit(workspacePath, ['rev-parse', '--abbrev-ref', 'HEAD'])
-  const statusRes = await runGit(workspacePath, ['status', '--porcelain=1', '-b'])
-  if (statusRes.code !== 0 && !statusRes.stdout) {
+  const statusRes = await runGit(workspacePath, [
+    'status',
+    '--porcelain=1',
+    '-z',
+    '-b',
+    '--untracked-files=all'
+  ])
+  if (statusRes.code !== 0) {
     return {
       ok: false,
       error: statusRes.stderr.trim() || 'git status failed',
@@ -86,31 +102,28 @@ export async function gitStatus(workspacePath: string): Promise<GitStatusResult>
       entries: []
     }
   }
-  const lines = statusRes.stdout.split('\n').filter(Boolean)
+  const lines = statusRes.stdout.split('\0').filter(Boolean)
   let branch: string | null = branchRes.code === 0 ? branchRes.stdout.trim() : null
   let ahead = 0
   let behind = 0
   const entries: GitStatusEntry[] = []
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
     if (line.startsWith('## ')) {
       const head = line.slice(3)
-      const m = head.match(
-        /^([^\s.]+)(?:\.\.\.[^\s]+)?(?:\s+\[(?:ahead\s+(\d+))?(?:,\s*)?(?:behind\s+(\d+))?\])?/
-      )
-      if (m) {
-        branch = m[1] || branch
-        ahead = m[2] ? Number(m[2]) : 0
-        behind = m[3] ? Number(m[3]) : 0
-      }
+      branch ??= head.split('...')[0]?.replace(/^No commits yet on /, '') || null
+      ahead = Number(head.match(/ahead (\d+)/)?.[1] ?? 0)
+      behind = Number(head.match(/behind (\d+)/)?.[1] ?? 0)
       continue
     }
     const index = line[0] || ' '
     const worktree = line[1] || ' '
-    const path = line.slice(3).trim()
+    const path = line.slice(3)
+    const previousPath = /[RC]/.test(index + worktree) ? lines[++i] : undefined
     if (!path) continue
     const status =
       index !== ' ' && worktree !== ' ' ? `${index}${worktree}` : index !== ' ' ? index : worktree
-    entries.push({ path, index, worktree, status })
+    entries.push({ path, index, worktree, status, previousPath })
   }
   return { ok: true, branch, ahead, behind, entries }
 }
@@ -118,13 +131,165 @@ export async function gitStatus(workspacePath: string): Promise<GitStatusResult>
 export async function gitDiff(
   workspacePath: string,
   path?: string
-): Promise<{ ok: boolean; diff: string; error?: string }> {
-  const args = path ? ['diff', '--', path] : ['diff']
-  const res = await runGit(workspacePath, args)
-  if (res.code !== 0 && !res.stdout) {
-    return { ok: false, diff: '', error: res.stderr.trim() || 'git diff failed' }
+): Promise<{
+  ok: boolean
+  diff: string
+  error?: string
+  review?: { all?: string; staged: string }
+}> {
+  const scope = path ? ['--', path] : ['--']
+  const args = [
+    '--literal-pathspecs',
+    'diff',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-color',
+    '--full-index'
+  ]
+  const [staged, working, others, head, branch] = await Promise.all([
+    runGit(workspacePath, [...args, '--cached', ...scope]),
+    runGit(workspacePath, [...args, ...scope]),
+    runGit(workspacePath, [
+      '--literal-pathspecs',
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '-z',
+      ...scope
+    ]),
+    runGit(workspacePath, ['rev-parse', '--verify', 'HEAD']),
+    runGit(workspacePath, ['symbolic-ref', '-q', 'HEAD'])
+  ])
+  const failed = [staged, working, others].find((r) => r.code)
+  if (failed) return { ok: false, diff: '', error: failed.stderr || 'Incomplete Git diff' }
+  const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+  const stagedId = hash([workspacePath, head.stdout, branch.stdout, staged.stdout])
+  const files = others.stdout.split('\0').filter(Boolean)
+  const previews: string[] = []
+  let remaining = 2_000_000
+  let complete = !working.stdout.includes('\uFFFD') && !others.stdout.includes('\uFFFD')
+  for (const name of files) {
+    const label = JSON.stringify(name)
+    try {
+      const full = join(workspacePath, name)
+      if (!complete || remaining <= 0 || !isPathInside(workspacePath, full)) throw Error()
+      const stat = await lstat(full)
+      if (!stat.isFile() || stat.size > remaining) throw Error()
+      const bytes = await readFile(full)
+      remaining -= bytes.length + label.length
+      const content = bytes.includes(0) ? '(binary)' : bytes.toString('utf8')
+      previews.push(
+        label +
+          ' ' +
+          stat.mode.toString(8) +
+          ' SHA-256 ' +
+          createHash('sha256').update(bytes).digest('hex') +
+          '\n' +
+          content
+      )
+    } catch {
+      complete = false
+      previews.push(label + ' (outside preview limits, stage separately)')
+    }
   }
-  return { ok: true, diff: res.stdout || '(no unstaged changes)' }
+  const sections = [
+    staged.stdout && 'Staged\n' + staged.stdout,
+    working.stdout && 'Unstaged\n' + working.stdout,
+    files.length ? 'Untracked\n' + previews.join('\n') : ''
+  ]
+  const diff = sections.filter(Boolean).join('\n') || '(no changes)'
+  return {
+    ok: true,
+    diff,
+    review: path
+      ? undefined
+      : { staged: stagedId, all: complete ? hash([stagedId, diff]) : undefined }
+  }
+}
+
+export async function commitGitPreview(
+  root: string,
+  message: string,
+  mode: 'staged' | 'all',
+  token: string,
+  stillCurrent: () => boolean
+) {
+  if (!message.trim() || !token || !['staged', 'all'].includes(mode))
+    return { ok: false, error: 'Review the changes before committing.' }
+  const status = await gitStatus(root)
+  const current = await gitDiff(root)
+  if (!status.ok || token !== current.review?.[mode] || !stillCurrent())
+    return {
+      ok: false,
+      error: 'Files, branch or index changed. Refresh the diff and review again.'
+    }
+  if (mode === 'all') {
+    const paths = status.entries
+      .filter((entry) => entry.worktree !== ' ')
+      .map((entry) => entry.path)
+    if (paths.length) {
+      const staged = await gitStage(root, paths)
+      if (!staged.ok) return staged
+      const pending = await gitStatus(root)
+      if (!pending.ok || pending.entries.some((entry) => entry.worktree !== ' ') || !stillCurrent())
+        return {
+          ok: false,
+          error: 'Changes appeared while staging. Review the index before committing.'
+        }
+    }
+  }
+  return gitCommit(root, message)
+}
+
+export async function gitHunks(root: string, path: string, staged: boolean) {
+  resolveInWorkspace(root, path)
+  const res = await runGit(root, [
+    '--literal-pathspecs',
+    'diff',
+    '--no-color',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-renames',
+    ...(staged ? ['--cached'] : []),
+    '--',
+    path
+  ])
+  if (res.code) throw new Error(res.stderr || 'Could not read complete diff')
+  if (
+    res.stdout.includes('\uFFFD') ||
+    !res.stdout.startsWith('diff --git ') ||
+    (res.stdout.match(/^diff --git /gm)?.length ?? 0) !== 1 ||
+    /^(?:new file|deleted file|old mode|new mode) /m.test(res.stdout)
+  )
+    return []
+  const [header, ...parts] = res.stdout.split(/(?=^@@ -)/m)
+  return parts.map((text) => {
+    const patch = header + text
+    const id = createHash('sha256')
+      .update(JSON.stringify([root, path, staged, patch]))
+      .digest('hex')
+    return { id, patch, text }
+  })
+}
+
+export async function stageHunk(root: string, path: string, staged: boolean, id: string) {
+  // Regenerate on the host to ensure only a currently visible hunk can reach the index.
+  const hunk = (await gitHunks(root, path, staged)).find((h) => h.id === id)
+  if (!hunk) return { ok: false, error: 'Diff changed. Review the file again.' }
+  const result = await runGit(
+    root,
+    ['apply', '--cached', '--whitespace=nowarn', ...(staged ? ['--reverse'] : []), '-'],
+    20000,
+    hunk.patch
+  )
+  return result.code ? { ok: false, error: result.stderr || 'Index changed' } : { ok: true }
+}
+
+export async function gitUnstage(workspacePath: string, paths: string[]) {
+  const head = await runGit(workspacePath, ['rev-parse', '--verify', 'HEAD'])
+  const args = head.code ? ['rm', '--cached'] : ['restore', '--staged']
+  const res = await runGit(workspacePath, ['--literal-pathspecs', ...args, '--', ...paths])
+  return res.code ? { ok: false, error: res.stderr || 'Unstage failed' } : { ok: true }
 }
 
 export async function gitStage(
@@ -132,7 +297,7 @@ export async function gitStage(
   paths: string[]
 ): Promise<{ ok: boolean; error?: string }> {
   if (paths.length === 0) return { ok: false, error: 'No paths to stage' }
-  const res = await runGit(workspacePath, ['add', '--', ...paths])
+  const res = await runGit(workspacePath, ['--literal-pathspecs', 'add', '--', ...paths])
   if (res.code !== 0) return { ok: false, error: res.stderr.trim() || 'git add failed' }
   return { ok: true }
 }

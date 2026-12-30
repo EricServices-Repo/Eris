@@ -47,6 +47,34 @@ const replacement = [
   { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }, newText: 'new' }
 ]
 describe('negotiated language edits', () => {
+  it('preflights every target of a project rename and applies only the reviewed versions', async () => {
+    const workspace = root(),
+      path = join(workspace, 'a.ts'),
+      other = join(workspace, 'b.ts')
+    writeFileSync(path, 'old')
+    writeFileSync(other, 'old')
+    edits.response = {
+      changes: { [pathToFileURL(path).href]: replacement, [pathToFileURL(other).href]: replacement }
+    }
+    const preview = async () =>
+      (
+        await previewLanguageEdit(
+          workspace,
+          { path, text: 'old', kind: 'rename', params: {} },
+          1,
+          () => true
+        )
+      )[0]
+    const stale = await preview()
+    expect(stale.files).toHaveLength(2)
+    writeFileSync(other, 'changed')
+    await expect(applyLanguageEdit(workspace, stale.id!, 1, () => true)).rejects.toThrow('changed')
+    expect(readFileSync(path, 'utf8')).toBe('old')
+    writeFileSync(other, 'old')
+    const fresh = await preview()
+    await applyLanguageEdit(workspace, fresh.id!, 1, () => true)
+    expect([path, other].map((p) => readFileSync(p, 'utf8'))).toEqual(['new', 'new'])
+  })
   it('does not advertise missing, false or unready server capabilities', () => {
     expect(languageCapabilities('fixture', {}).formatting).toBe(false)
     expect(

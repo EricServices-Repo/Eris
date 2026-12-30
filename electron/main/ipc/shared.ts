@@ -15,6 +15,7 @@ export { getSecret, storeSecret } from '../services/credentials'
 let warming: AbortController | undefined
 let warmTimer: ReturnType<typeof setTimeout> | undefined
 const changed = new Set<string>()
+let fullScan = false
 export function warmSavedCode(file?: string) {
   const root = appState.currentWorkspace
   if (!root) return
@@ -26,27 +27,68 @@ export function warmSavedCode(file?: string) {
     } catch { return false } // Optional indexing must never fail a completed save.
   }
   if (!permitted()) return
-  if (file && changed.size < 5000) changed.add(relative(root, file))
-  warming?.abort()
-  clearTimeout(warmTimer)
-  const controller = warming = new AbortController()
-  warmTimer = setTimeout(() => {
-    void (async () => {
-      if (!permitted() || controller.signal.aborted || appState.chatStreamActive) return
-      const files = [...changed]
-      changed.clear()
-      const paths = files.length ? files : (await ensureCodeIndexAsync(root))?.files
-      if (paths?.length) await warmCodeChunks(root, paths, codeScorer(root, true), controller.signal,
-        () => !appState.chatStreamActive && permitted())
-    })().catch(() => undefined)
-  }, file ? 1200 : 3000)
-  warmTimer.unref?.()
+  if (file) changed.add(relative(root, file))
+  else fullScan = true
+  if (warming && !warming.signal.aborted) return
+  const controller = (warming = new AbortController())
+  let retries = 0
+  const schedule = (delay: number) => {
+    warmTimer = setTimeout(() => void work(), delay)
+    warmTimer.unref?.()
+  }
+  const work = async () => {
+    const allowed = () => !controller.signal.aborted && permitted()
+    if (!allowed()) {
+      if (warming === controller) warming = undefined
+      return
+    }
+    if (appState.chatStreamActive) {
+      schedule(2000)
+      return
+    }
+    let batch: string[] = []
+    try {
+      if (fullScan) {
+        const index = await ensureCodeIndexAsync(root)
+        if (!allowed()) return
+        if (!index) throw new Error('Index pending')
+        for (const path of index.files) changed.add(path)
+        fullScan = false
+      }
+      batch = [...changed].slice(0, 16)
+      for (const path of batch) changed.delete(path)
+      if (
+        batch.length &&
+        !(await warmCodeChunks(
+          root,
+          batch,
+          codeScorer(root, true),
+          controller.signal,
+          () => !appState.chatStreamActive && allowed()
+        ))
+      )
+        throw new Error('Scorer busy')
+      retries = 0
+    } catch {
+      if (!allowed()) return
+      for (const path of batch) changed.add(path)
+      retries++
+    } finally {
+      if (warming === controller) {
+        if (allowed() && (changed.size || fullScan))
+          schedule(retries ? Math.min(60000, 1000 * 2 ** retries) : 100)
+        else warming = undefined
+      }
+    }
+  }
+  schedule(file ? 1200 : 3000)
 }
 
 export const refreshIntelligence = () => {
   clearTimeout(warmTimer)
   warming?.abort()
   changed.clear()
+  fullScan = false
   disposePtySession()
   void stopDebug().catch(() => undefined)
   void disposeLanguageServers()

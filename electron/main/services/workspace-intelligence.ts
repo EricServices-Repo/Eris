@@ -49,9 +49,29 @@ export async function inspectWorkspace(
     .filter((path) => !shouldSkipWorkspacePath(workspacePath, path))
     .slice(0, maxFiles)
   const index = options?.cpu || options?.provider ? await ensureCodeIndexAsync(workspacePath).catch(() => null) : null
-  const learned = index ? await semanticCode(workspacePath,
-    [...new Set([...lexical, ...index.files])], query, (q, docs, signal) =>
-      (options?.provider ?? (options?.cacheCode?.() ? codeScorer(workspacePath) : scoreDocuments))(q, docs, signal), options?.signal) : []
+  let coverage = ''
+  const learned = index
+    ? await semanticCode(
+        workspacePath,
+        [...new Set([...lexical, ...index.files])],
+        query,
+        (q, docs, signal) =>
+          (
+            options?.provider ??
+            (options?.cacheCode?.() ? codeScorer(workspacePath) : scoreDocuments)
+          )(q, docs, signal),
+        options?.signal,
+        Boolean(options?.provider),
+        (visited, total) => {
+          coverage =
+            '[Partial semantic search. Processed ' +
+            visited +
+            ' of ' +
+            total +
+            ' candidate paths within the search budget.]\n'
+        }
+      )
+    : []
   const paths = bestRank(lexical, learned.map((chunk) => chunk.path), maxFiles)
   const semantic = learned.length ? (options?.provider ? '[Provider chunk matches]\n' : '[Local BGE CPU matches, no remote transfer]\n') +
     learned.filter((chunk) => paths.includes(chunk.path)).map((chunk) =>
@@ -74,7 +94,7 @@ export async function inspectWorkspace(
   return {
     provenance: retrieval.provenance,
     ok: retrieval.ok || learned.length > 0,
-    detail: `${semantic}${retrieval.detail}${extra}`,
+    detail: `${coverage}${semantic}${retrieval.detail}${extra}`,
     paths,
     reasons
   }

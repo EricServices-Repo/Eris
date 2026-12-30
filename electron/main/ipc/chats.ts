@@ -27,7 +27,7 @@ import {
 import { MemoryControlsSchema } from '../../../src/shared/context-memory'
 import { getResolvedSettings } from '../services/settings'
 import { deleteConversationEvidence } from './storage'
-import { ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { listProjectFacts, promoteProjectFact, revokeProjectFact } from '../services/project-facts'
 import { deleteRule, listRules, saveRule } from '../services/rules'
 import {
@@ -371,6 +371,31 @@ export function registerChatsIpc(): void {
     )
       throw new Error('Invalid conversation deletion')
     const root = appState.currentWorkspace
+    const account = getResolvedSettings(root).ericServices
+    if (account?.linked && account.username) {
+      const choice = await dialog.showMessageBox(appState.mainWindow, {
+        type: 'warning',
+        message: 'Delete this conversation?',
+        defaultId: 2,
+        cancelId: 2,
+        detail:
+          'Delete here keeps the synced copy. Delete everywhere requests removal of matching versions on the next sync. Edited copies and older clients may keep their own versions.',
+        buttons: ['Delete here', 'Delete everywhere', 'Cancel']
+      })
+      if (choice.response === 2) return false
+      const { deletionLedger } = await import('../services/profile-deletions')
+      const { getAppState } = await import('../services/workspace')
+      const project = root ? getAppState().workspaces.find((w) => w.path === root)?.id : null
+      const chat = await getChat(root, id)
+      if (
+        !chat ||
+        project === undefined ||
+        appState.currentWorkspace !== root ||
+        appState.chatStreamActive
+      )
+        throw new Error('Stop active chats and check the workspace before deleting')
+      deletionLedger(account).record(project, chat, choice.response === 1)
+    }
     deleteConversationEvidence(root, id)
     await deleteChat(root, id)
     removeQueuedChat(root, id)

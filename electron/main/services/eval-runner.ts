@@ -1,6 +1,7 @@
 import { isAutomaticModelSelection } from '../../../src/shared/model-execution'
 import { routingEvidenceKey } from './routing-evidence'
-import { randomUUID } from 'crypto'
+import { runtimeBuildIdentity } from './build-identity'
+import { createHash, randomUUID } from 'crypto'
 import {
   existsSync,
   lstatSync,
@@ -27,7 +28,7 @@ import type {
 } from '../../../src/shared/evals'
 import { runAgentWithWorkspaceTools } from './agent-runner'
 import { runWorkspaceCommand } from './shell-run'
-import { appendEvalResults } from './eval-store'
+import { beginEvalBatch, recordEvalCase } from './eval-store'
 import { findEvalTask, taskSourceLabel } from './eval-tasks'
 import { logError, logInfo } from './logger'
 import { isSafeCommand } from './command-approval'
@@ -592,25 +593,39 @@ export async function runEvalSuite(
 ): Promise<EvalResult[]> {
   if (runningAbort) throw new Error('An eval run is already in progress')
   const ac = new AbortController()
-  runningAbort = ac
-  const batchId = randomUUID()
   const models = request.models.filter(Boolean)
   const repeats = Math.max(1, Math.min(5, request.repeats || 1))
   const jobs: Array<{ task: EvalTask; source: 'builtin' | 'workspace'; model: string }> = []
   for (const id of request.taskIds) {
     const task = findEvalTask(workspacePath, id)
-    if (!task) continue
+    if (!task) throw new Error('Unknown evaluation task ' + id)
     const source = taskSourceLabel(id, workspacePath)
     for (const model of models) {
       for (let i = 0; i < repeats; i++) jobs.push({ task, source, model })
     }
   }
+  if (!jobs.length) throw new Error('Choose an evaluation task and model')
+  const identity = createHash('sha256')
+    .update(
+      JSON.stringify([
+        runtimeBuildIdentity(),
+        workspacePath,
+        settings.agent,
+        jobs,
+        models.map((m) => routingEvidenceKey(settings, m))
+      ])
+    )
+    .digest('hex')
+  const manifest = beginEvalBatch(identity, jobs.length, request.resume === true)
+  const batchId = manifest.id
+  runningAbort = ac
   const results: EvalResult[] = []
   try {
     onProgress?.({ type: 'start', batchId, total: jobs.length })
-    for (let i = 0; i < jobs.length; i++) {
+    for (let i = manifest.next; i < jobs.length; i++) {
       if (ac.signal.aborted) break
       const job = jobs[i]!
+      recordEvalCase(manifest, i)
       onProgress?.({
         type: 'task-start',
         batchId,
@@ -636,21 +651,23 @@ export async function runEvalSuite(
       })
       result.routingKey = routingEvidenceKey(settings, result.model)
       result.batchId = batchId
+      recordEvalCase(manifest, i, result)
       results.push(result)
       onProgress?.({ type: 'result', batchId, index: i, result })
     }
-    appendEvalResults(results)
     onProgress?.({
       type: 'done',
       batchId,
-      passed: results.filter((r) => r.ok).length,
-      total: results.length,
+      passed: manifest.counts.passed,
+      total: jobs.length,
+      completed: manifest.next,
+      invalid: manifest.counts.invalid,
       cancelled: ac.signal.aborted
     })
     logInfo('Eval suite finished', {
       batchId,
-      passed: results.filter((r) => r.ok).length,
-      total: results.length
+      passed: manifest.counts.passed,
+      total: jobs.length
     })
     return results
   } catch (err) {

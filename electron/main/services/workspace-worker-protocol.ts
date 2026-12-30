@@ -4,6 +4,8 @@ import type { IndexRecord } from './code-index'
 
 export type ChatPage = { before?: number; limit?: number }
 interface AdditionalWorkspaceResults {
+  grep: Awaited<ReturnType<typeof import('./workspace-scan').workspaceGrep>>
+  glob: ReturnType<typeof import('./workspace-scan').workspaceGlob>
   'context-archive-search': import('../../../src/shared/archive-context').ArchiveContextSearch
   'context-thread-summary': import('../../../src/shared/thread-summary').ThreadSummary | null
   'context-journal-write': boolean
@@ -20,6 +22,8 @@ interface AdditionalWorkspaceResults {
   'context-release': boolean
 }
 export type WorkspaceRequest =
+  | { type: 'grep'; stop?:Int32Array;root: string; pattern: string; glob?: string }
+  | { type: 'glob'; stop?:Int32Array;root: string; pattern: string }
   | import('./process-recall').ProcessRecall
   | { type: 'context-release'; key?: string }
   | { type: 'tree'; root: string; maxDepth: number }
@@ -87,7 +91,14 @@ export type WorkspaceRequest =
   | { type: 'chat-get'; dir: string; id: string; page?: ChatPage }
   | { type: 'chat-save'; dir: string; thread: ChatThread }
   | { type: 'chat-delete'; dir: string; id: string }
-  | { type: 'chat-append'; anchor?: { sequence: number; createdAt: number }; dir: string; id: string; message: ChatMessage; model?: string }
+  | {
+      type: 'chat-append'
+      anchor?: { sequence: number; createdAt: number }
+      dir: string
+      id: string
+      message: ChatMessage
+      model?: string
+    }
   | {
       type: 'context-source-scope'
       dir: string

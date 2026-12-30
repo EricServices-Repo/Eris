@@ -145,6 +145,10 @@ app.whenReady().then(async () => {
 
   registerImageProtocol()
   registerIpc()
+  if (!smokeTest) {
+    void import('./services/usage-sync').then(({flushUsageDelta})=>flushUsageDelta())
+      .catch(()=>logWarn('Pending usage will be retried on account refresh'))
+  }
   buildMenu()
   createWindow()
   if (smokeTest) {
@@ -234,9 +238,20 @@ app.on('window-all-closed', () => {
 })
 
 let isQuitting = false
+function quitAfterWindowClose() {
+  if (!isQuitting) app.quit()
+}
 app.on('before-quit', (event) => {
   if (isQuitting) return
   event.preventDefault()
+  const win = appState.mainWindow
+  if (win && !win.isDestroyed()) {
+    // Let renderer beforeunload finish Save / Discard / Cancel before teardown.
+    win.removeListener('closed', quitAfterWindowClose)
+    win.once('closed', quitAfterWindowClose)
+    win.close()
+    return
+  }
   isQuitting = true
   foregroundTasks.close()
   cancelEvalRun()

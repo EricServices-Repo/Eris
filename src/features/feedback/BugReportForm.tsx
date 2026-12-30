@@ -28,8 +28,8 @@ export function BugReportForm({
   initialKind = 'bug',
   initialTitle = '',
   initialDescription = '',
-  initialIncludeLogs = true,
-  initialIncludeDiagnostics = true
+  initialIncludeLogs = false,
+  initialIncludeDiagnostics = false
 }: Props) {
   const [kind, setKind] = useState<FeedbackKind>(initialKind)
   const [title, setTitle] = useState(initialTitle)
@@ -38,6 +38,7 @@ export function BugReportForm({
   const [includeDiagnostics, setIncludeDiagnostics] = useState(initialIncludeDiagnostics)
   const [preview, setPreview] = useState<BugReportPreview | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [previewAttempt, setPreviewAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<BugReportResult | null>(null)
@@ -46,8 +47,8 @@ export function BugReportForm({
     setKind('bug')
     setTitle('')
     setDescription('')
-    setIncludeLogs(true)
-    setIncludeDiagnostics(true)
+    setIncludeLogs(false)
+    setIncludeDiagnostics(false)
     setPreview(null)
     setPreviewOpen(false)
     setBusy(false)
@@ -55,12 +56,22 @@ export function BugReportForm({
     setResult(null)
   }
 
+  const composedTitle = useMemo(() => {
+    const bare = title.trim()
+    if (!bare) return ''
+    if (kind === 'bug') return bare
+    if (kind === 'idea') return bare.toLowerCase().startsWith('idea:') ? bare : `Idea: ${bare}`
+    return bare.toLowerCase().startsWith('question:') ? bare : `Question: ${bare}`
+  }, [kind, title])
+
   useEffect(() => {
+    setPreview(null)
+    setPreviewOpen(false)
     let cancelled = false
     const t = window.setTimeout(() => {
       void window.ide
         .previewBugReport({
-          title: title.trim() || 'Feedback',
+          title: composedTitle || title.trim() || 'Feedback',
           description: description.trim() || '(draft)',
           includeLogs,
           includeDiagnostics
@@ -76,15 +87,7 @@ export function BugReportForm({
       cancelled = true
       window.clearTimeout(t)
     }
-  }, [title, description, includeLogs, includeDiagnostics])
-
-  const composedTitle = useMemo(() => {
-    const bare = title.trim()
-    if (!bare) return ''
-    if (kind === 'bug') return bare
-    if (kind === 'idea') return bare.toLowerCase().startsWith('idea:') ? bare : `Idea: ${bare}`
-    return bare.toLowerCase().startsWith('question:') ? bare : `Question: ${bare}`
-  }, [kind, title])
+  }, [title, composedTitle, description, includeLogs, includeDiagnostics, previewAttempt])
 
   const envBits = useMemo(() => {
     const d = preview?.diagnostics
@@ -118,15 +121,21 @@ export function BugReportForm({
     setResult(null)
     try {
       const res = await window.ide.submitBugReport({
+        previewId: preview?.previewId,
         title: composedTitle || title.trim(),
         description: description.trim(),
         includeLogs,
         includeDiagnostics
       })
       setResult(res)
-      if (!res.ok && res.error) setError(res.error)
-      else if (res.ok) onSubmitted?.()
+      if (!res.ok) {
+        setError(
+          res.error || 'Delivery was not confirmed. Check for a published issue before retrying.'
+        )
+        setPreviewAttempt((value) => value + 1)
+      } else if (res.ok) onSubmitted?.()
     } catch (err) {
+      setPreviewAttempt((value) => value + 1)
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
@@ -262,7 +271,13 @@ export function BugReportForm({
       >
         {previewOpen ? 'Hide what will be sent' : 'Preview what will be sent'}
       </button>
-      {previewOpen && preview && <pre className="bug-report-preview">{preview.body}</pre>}
+      {previewOpen && preview && (
+        <pre className="bug-report-preview">
+          {preview.title}
+          {'\n\n'}
+          {preview.body}
+        </pre>
+      )}
 
       {error && (
         <div className="conn-strip-item tone-danger" style={{ padding: '8px 10px' }}>
@@ -272,7 +287,19 @@ export function BugReportForm({
 
       <div className="feedback-footer">
         <p className="feedback-privacy">
-          Sent from Eris in the background. No GitHub login or token setup.
+          Publishes a public GitHub issue in EricServices-Repo/Eris. Review all text first. Never
+          include credentials.{' '}
+          <button
+            type="button"
+            className="feedback-preview-toggle"
+            onClick={() =>
+              void window.ide.openExternal(
+                'https://github.com/EricServices-Repo/Eris/security/advisories/new'
+              )
+            }
+          >
+            Report a security issue privately
+          </button>
         </p>
         <div className="feedback-footer-actions">
           {onClose && (
@@ -283,7 +310,7 @@ export function BugReportForm({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy}
+            disabled={busy || !previewOpen || !preview?.previewId}
             onClick={() => void submit()}
           >
             {busy ? 'Sending…' : kind === 'bug' ? 'Submit report' : 'Send feedback'}

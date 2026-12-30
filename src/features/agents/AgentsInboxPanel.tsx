@@ -21,16 +21,25 @@ function statusTone(status: BackgroundJob['status'] | string): string {
   return ''
 }
 
-export function AgentsInboxPanel({
-  hasReadyModel = true,
-  onOpenModels, onOpenPath, onOpenChat }: Props) {
+export function AgentsInboxPanel({ hasReadyModel = true, onOpenModels, onOpenChat }: Props) {
   const [jobs, setJobs] = useState<BackgroundJob[]>([])
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [diffPreview, setDiffPreview] = useState<{ id: string; text: string } | null>(null)
+  const [diffPreview, setDiffPreview] = useState<{
+    id: string
+    text: string
+    review?: { source: string; destination: string }
+  } | null>(null)
   const [goal, setGoal] = useState('')
   const [enqueueing, setEnqueueing] = useState(false)
-  const [filter, setFilter] = useState<'all' | 'running' | 'attention'>('all')
+  const [archived, setArchived] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('eris.archivedJobs') || '[]')
+    } catch {
+      return []
+    }
+  })
+  const [filter, setFilter] = useState<'archived' | 'all' | 'running' | 'attention'>('all')
 
   const refresh = useCallback(async () => {
     try {
@@ -71,15 +80,17 @@ export function AgentsInboxPanel({
   const active = useMemo(
     () =>
       jobs
-        .filter((j) => !['discarded', 'merged'].includes(j.status))
+        .filter((j) => j.status !== 'discarded' && (j.status !== 'merged' || j.worktreeRetained))
+        .filter((j) => archived.includes(j.id) === (filter === 'archived'))
         .filter(
           (j) =>
             filter === 'all' ||
+            filter === 'archived' ||
             (filter === 'running'
               ? ['running', 'queued'].includes(j.status)
               : ['done', 'failed', 'stopped'].includes(j.status))
         ),
-    [jobs, filter]
+    [jobs, filter, archived]
   )
 
   const runAction = async (id: string, fn: () => Promise<unknown>) => {
@@ -128,7 +139,7 @@ export function AgentsInboxPanel({
         </button>
       </header>
 
-      <ChatAgentActivity onOpen={onOpenChat} />
+      <ChatAgentActivity onOpen={onOpenChat} background={active} />
       <div className="agent-section-heading">
         <h3>Background work</h3>
         <select
@@ -138,11 +149,16 @@ export function AgentsInboxPanel({
         >
           <option value="all">All tasks</option>
           <option value="running">In progress</option>
+          <option value="archived">Archived</option>
           <option value="attention">Needs review</option>
         </select>
       </div>
       <div className="agents-inbox-compose">
-        {!hasReadyModel && <button type="button" className="btn" onClick={onOpenModels}>Connect a model</button>}
+        {!hasReadyModel && (
+          <button type="button" className="btn" onClick={onOpenModels}>
+            Connect a model
+          </button>
+        )}
         <textarea
           value={goal}
           onChange={(e) => setGoal(e.target.value)}
@@ -195,7 +211,17 @@ export function AgentsInboxPanel({
                     {job.handoff.fromAgentId} → {job.handoff.toAgentId}
                   </div>
                 )}
-                {job.model && <div className="agents-inbox-live" title={job.model}>{job.model}</div>}
+                {job.model && (
+                  <div className="agents-inbox-live" title={job.model}>
+                    {job.model}
+                  </div>
+                )}
+                {job.worktreePath && (
+                  <small>
+                    {job.branch} · {job.worktreePath} · Dependencies{' '}
+                    {job.dependenciesMode ?? 'unknown'}
+                  </small>
+                )}
                 {job.routeReason && <p className="agents-inbox-live">{job.routeReason}</p>}
                 {job.liveStatus && <div className="agents-inbox-live">{job.liveStatus}</div>}
                 {job.integration && (
@@ -220,18 +246,32 @@ export function AgentsInboxPanel({
                   <pre>{formatBackgroundJobDetail(job, '')}</pre>
                 </details>
                 <div className="agents-inbox-actions">
-                  {!cloud && ['done', 'stopped', 'failed'].includes(job.status) && (
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={busy}
-                      onClick={() =>
-                        void runAction(job.id, () => window.ide.mergeBackgroundJob(job.id))
-                      }
-                    >
-                      Merge
-                    </button>
-                  )}
+                  {!cloud &&
+                    job.status === 'done' &&
+                    diffPreview?.id === job.id &&
+                    diffPreview.review && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={busy}
+                        onClick={() =>
+                          window.confirm(
+                            'Merge reviewed commit ' +
+                              diffPreview.review?.source +
+                              ' into ' +
+                              job.destinationBranch +
+                              ' at ' +
+                              diffPreview.review?.destination +
+                              '?'
+                          ) &&
+                          void runAction(job.id, () =>
+                            window.ide.mergeBackgroundJob(job.id, diffPreview.review)
+                          )
+                        }
+                      >
+                        Merge
+                      </button>
+                    )}
                   {cloud && job.hasArtifacts && (
                     <button
                       type="button"
@@ -258,12 +298,16 @@ export function AgentsInboxPanel({
                           const diff = await window.ide.backgroundJobDiff(job.id)
                           setDiffPreview({
                             id: job.id,
-                            text: diff.ok ? diff.diff : diff.error || 'No diff'
+                            review: diff.review,
+                            text:
+                              job.worktreePath +
+                              '\n' +
+                              (diff.ok ? diff.diff : diff.error || 'No diff')
                           })
                         })
                       }
                     >
-                      Diff
+                      Refresh diff & merge preview
                     </button>
                   )}
                   <button
@@ -284,7 +328,9 @@ export function AgentsInboxPanel({
                       type="button"
                       className="btn"
                       disabled={busy}
-                      onClick={() => void runAction(job.id, () => window.ide.resumeBackgroundJob(job.id))}
+                      onClick={() =>
+                        void runAction(job.id, () => window.ide.resumeBackgroundJob(job.id))
+                      }
                     >
                       Resume
                     </button>
@@ -309,21 +355,58 @@ export function AgentsInboxPanel({
                     type="button"
                     className="btn"
                     disabled={busy}
-                    onClick={() =>
-                      void runAction(job.id, () => window.ide.discardBackgroundJob(job.id))
-                    }
+                    onClick={() => {
+                      const next = archived.includes(job.id)
+                        ? archived.filter((id) => id !== job.id)
+                        : [...archived, job.id]
+                      localStorage.setItem('eris.archivedJobs', JSON.stringify(next))
+                      setArchived(next)
+                    }}
                   >
-                    Dismiss
+                    {archived.includes(job.id) ? 'Restore' : 'Archive'}
                   </button>
-                  {job.filesTouched?.[0] && onOpenPath && (
+                  {!cloud && job.worktreePath && !['running', 'queued'].includes(job.status) && (
                     <button
                       type="button"
                       className="btn"
-                      onClick={() => onOpenPath(job.filesTouched[0]!)}
+                      disabled={busy}
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            'Remove clean checkout ' +
+                              job.worktreePath +
+                              ' on ' +
+                              job.branch +
+                              '? Child agents will stop. Unmerged branches are kept.'
+                          )
+                        )
+                          void runAction(job.id, () => window.ide.discardBackgroundJob(job.id))
+                      }}
                     >
-                      Open file
+                      Remove clean checkout
                     </button>
                   )}
+                  {!cloud &&
+                    job.worktreePath &&
+                    job.filesTouched?.map((path) => (
+                      <button
+                        type="button"
+                        className="btn"
+                        key={path}
+                        disabled={busy}
+                        onClick={() =>
+                          void runAction(job.id, async () => {
+                            const content = await window.ide.readJobFile(job.id, path)
+                            setDiffPreview({
+                              id: job.id,
+                              text: 'Read only · ' + job.branch + ' · ' + path + '\n' + content
+                            })
+                          })
+                        }
+                      >
+                        View {path}
+                      </button>
+                    ))}
                 </div>
               </li>
             )
@@ -339,7 +422,7 @@ export function AgentsInboxPanel({
               Close
             </button>
           </div>
-          <pre>{diffPreview.text.slice(0, 20_000)}</pre>
+          <pre>{diffPreview.text}</pre>
         </div>
       )}
     </div>

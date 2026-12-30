@@ -1,3 +1,4 @@
+import controls from '@/shared/operating-controls.json'
 import type { AppSettings, SettingsPatch } from '@/shared/settings-schema'
 import type { LayeredSettings } from '@/shared/api'
 
@@ -119,10 +120,10 @@ export function settingFields(agentIds: string[], completions: Record<string, st
     {
       cat: 'agent',
       label: 'Command approval',
-      hint: 'ask = confirm agent shell commands and pushes (read-only/test commands run freely); auto = never ask',
+      hint: controls['agent.commandApproval'],
       path: ['agent', 'commandApproval'],
       type: 'select',
-      options: ['ask', 'auto']
+      options: ['ask', 'strict', 'auto']
     },
     {
       cat: 'memory',
@@ -220,14 +221,21 @@ export function settingFields(agentIds: string[], completions: Record<string, st
     {
       cat: 'agent',
       label: 'Keep the last local answer warm',
-      hint: 'Retain one local model sequence in memory for up to 60 seconds between compatible answers.',
+      hint: controls['agent.retainLocalSequence'],
       path: ['agent', 'retainLocalSequence'],
       type: 'boolean'
     },
     {
       cat: 'agent',
+      label: 'Keep a second local conversation warm',
+      hint: controls['agent.retainSecondSequence'],
+      path: ['agent', 'retainSecondSequence'],
+      type: 'boolean'
+    },
+    {
+      cat: 'agent',
       label: 'Concurrent chat tasks',
-      hint: 'Run 1–8 independent tasks. Use 1 to queue all chats.',
+      hint: controls['agent.maxConcurrentTasks'],
       path: ['agent', 'maxConcurrentTasks'],
       type: 'number'
     },
@@ -329,7 +337,7 @@ export function settingFields(agentIds: string[], completions: Record<string, st
     {
       cat: 'agent',
       label: 'Link node_modules into worktrees',
-      hint: 'Symlink the workspace install so background agents skip npm install',
+      hint: 'Shares writable dependencies with the primary checkout. Keep off to isolate installs.',
       path: ['backgroundAgents', 'linkNodeModules'],
       type: 'boolean'
     },

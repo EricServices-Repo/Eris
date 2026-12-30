@@ -274,6 +274,7 @@
       "tests/chat-admission.test.ts",
       "tests/chat-job-terminal.test.ts",
       "tests/feedback-relay.test.ts",
+      "tests/review-regressions.test.ts",
       "tests/worktree-integration.test.ts",
       "tests/inference-governor.test.ts",
       "tests/host-memory.test.ts",

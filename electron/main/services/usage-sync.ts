@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { createHash, randomUUID } from 'crypto'
+import { renameSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { ericServicesTokenRef, normalizeApiBase } from './ericservices'
 import { getResolvedSettings } from './settings'
@@ -54,7 +55,13 @@ function addPending(day: string, delta: Partial<DayUsageTotals>): void {
 
 /** Unsent usage per day (for diagnostics and tests). */
 export function pendingUsageDeltas(): Array<DayUsageTotals & { day: string }> {
-  return [...pendingByDay.entries()]
+  const totals = new Map([...pendingByDay].map(([day, value]) => [day, { ...value }]))
+  for (const { day, delta } of inFlight) {
+    const row = totals.get(day) ?? emptyTotals()
+    for (const key of Object.keys(row) as (keyof DayUsageTotals)[]) row[key] += delta[key]
+    totals.set(day, row)
+  }
+  return [...totals.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([day, totals]) => ({ day, ...totals }))
 }
@@ -89,7 +96,7 @@ function todayKey(d = new Date()): string {
   return `${y}-${m}-${day}`
 }
 
-function authContext(): { apiBase: string; token: string } | null {
+function authContext(): { apiBase: string; token: string; account: string } | null {
   const settings = getResolvedSettings(appState.currentWorkspace)
   if (!settings.ericServices?.linked) return null
   const token = settings.ericServices.tokenRef
@@ -98,6 +105,7 @@ function authContext(): { apiBase: string; token: string } | null {
   if (!token) return null
   return {
     apiBase: normalizeApiBase(settings.ericServices.apiBase || 'https://www.ericservic.es'),
+    account: settings.ericServices.username || token,
     token
   }
 }
@@ -263,30 +271,85 @@ export function getRemoteWindowTotals(windowDays = USAGE_WINDOW_DAYS):
   }
 }
 
-export function queueUsageDelta(delta: Partial<DayUsageTotals>, at = new Date()): void {
-  addPending(todayKey(at), delta)
-  if (pendingByDay.size === 0) return
-  if (flushTimer) return
+type Batch = { day: string; id: string; delta: DayUsageTotals }
+let inFlight: Batch[] = []
+let owner = ''
+let outboxBlocked = false
+let backoff = 2500
+function restoreOutbox(auth: NonNullable<ReturnType<typeof authContext>>) {
+  const key = createHash('sha256')
+    .update(JSON.stringify([auth.apiBase, auth.account]))
+    .digest('hex')
+  if (owner === key) return
+  owner = key
+  outboxBlocked = false
+  pendingByDay.clear()
+  inFlight = []
+  try {
+    const file = join(userDataRoot(), 'usage-' + key + '.json')
+    if (!existsSync(file)) return
+    const record = JSON.parse(readFileSync(file, 'utf8'))
+    const pending = new Map<string, DayUsageTotals>(record.pending)
+    if (!Array.isArray(record.batches)) throw new Error('Invalid outbox')
+    pendingByDay = pending
+    inFlight = record.batches
+  } catch {
+    const file = join(userDataRoot(), 'usage-' + key + '.json')
+    try {
+      if (existsSync(file)) renameSync(file, file + '.unreadable-' + randomUUID())
+    } catch {
+      outboxBlocked = true
+    }
+    lastSyncError = 'Cannot restore queued usage. The unreadable file has been preserved.'
+  }
+}
+function persistOutbox() {
+  if (!owner || outboxBlocked) return
+  try {
+    mkdirSync(userDataRoot(), { recursive: true })
+    const file = join(userDataRoot(), 'usage-' + owner + '.json')
+    const tmp = file + '.tmp'
+    writeFileSync(tmp, JSON.stringify({ pending: [...pendingByDay], batches: inFlight }), {
+      mode: 0o600,
+      flush: true
+    })
+    renameSync(tmp, file)
+  } catch {
+    lastSyncError = 'Usage is queued in memory only'
+  }
+}
+function scheduleFlush() {
+  if (flushTimer || (!inFlight.length && !pendingByDay.size)) return
   flushTimer = setTimeout(() => {
     flushTimer = null
     void flushUsageDelta()
-  }, 2_500)
-  if (typeof flushTimer === 'object' && 'unref' in flushTimer) flushTimer.unref()
+  }, backoff)
+  flushTimer.unref?.()
+}
+export function queueUsageDelta(delta: Partial<DayUsageTotals>, at = new Date()): void {
+  const auth = authContext()
+  if (!auth) return
+  restoreOutbox(auth)
+  addPending(todayKey(at), delta)
+  persistOutbox()
+  scheduleFlush()
 }
 
 export async function flushUsageDelta(): Promise<void> {
   if (flushing) return
   const auth = authContext()
-  if (!auth) {
-    pendingByDay = new Map()
-    return
-  }
-  if (pendingByDay.size === 0) return
-  const batches = pendingUsageDeltas()
-  pendingByDay = new Map()
+  if (!auth) return
+  restoreOutbox(auth)
+  const sending = owner
+  const batches = [...pendingByDay].map(([day, delta]) => ({ day, delta, id: randomUUID() }))
+  pendingByDay.clear()
+  inFlight.push(...batches)
+  if (!inFlight.length) return
+  persistOutbox()
   flushing = true
   try {
-    for (const { day, ...delta } of batches) {
+    for (const { day, delta, id } of [...inFlight]) {
+      if (sending !== owner || authContext()?.token !== auth.token) return
       try {
         const res = await fetch(usageUrl(auth.apiBase), {
           method: 'POST',
@@ -296,7 +359,7 @@ export async function flushUsageDelta(): Promise<void> {
             Authorization: `Bearer ${auth.token}`,
             'X-Eris-Client': 'eris-desktop'
           },
-          body: JSON.stringify({ day, delta, source: 'eris-desktop' }),
+          body: JSON.stringify({ day, delta, source: 'eris-desktop', eventId: id }),
           signal: AbortSignal.timeout(12_000)
         })
         const data = (await res.json().catch(() => ({}))) as {
@@ -305,9 +368,14 @@ export async function flushUsageDelta(): Promise<void> {
           usage?: RemoteUsageDay
           day?: string
         }
-        if (!res.ok || data.ok === false) {
+        if (owner !== sending) return
+        if ((res.ok && data.ok === true) || res.status === 409) {
+          inFlight = inFlight.filter((b) => b.id !== id)
+          persistOutbox()
+        }
+        if (!res.ok || data.ok !== true) {
           // Re-queue so a blip does not drop metering. 409 means the site cap was reached.
-          if (res.status !== 409) addPending(day, delta)
+          lastSyncError = 'Usage sync returned ' + res.status
           logWarn('Profile usage push failed', {
             status: res.status,
             day,
@@ -320,7 +388,7 @@ export async function flushUsageDelta(): Promise<void> {
           if (remote) rememberRemoteDays([remote])
         }
       } catch (err) {
-        addPending(day, delta)
+        lastSyncError = 'Usage upload pending'
         logWarn('Profile usage push error', {
           day,
           error: err instanceof Error ? err.message : String(err)
@@ -329,6 +397,8 @@ export async function flushUsageDelta(): Promise<void> {
     }
   } finally {
     flushing = false
+    backoff = inFlight.length ? Math.min(300000, backoff * 2) : 2500
+    scheduleFlush()
   }
 }
 
@@ -340,6 +410,8 @@ export async function pullUsageFromProfile(): Promise<RemoteUsageDay | null> {
     lastSyncError = null
     return null
   }
+  restoreOutbox(auth)
+  scheduleFlush()
   pullInFlight = true
   syncState = 'syncing'
   try {

@@ -84,7 +84,7 @@ function eris_usage_load(string $owner): array
     }
     $raw = json_decode((string) file_get_contents($path), true);
     if (!is_array($raw)) {
-        return ['version' => 1, 'owner' => $owner, 'days' => []];
+        eris_usage_json(['ok' => false, 'error' => 'Usage history unreadable'], 500);
     }
     $raw['days'] = is_array($raw['days'] ?? null) ? $raw['days'] : [];
     return $raw;
@@ -99,11 +99,16 @@ function eris_usage_save(string $owner, array $data): void
     sort($keys);
     if (count($keys) > 90) {
         foreach (array_slice($keys, 0, count($keys) - 90) as $k) {
-            unset($data['days'][$k]);
+            unset($data['days'][$k], $data['events'][$k]);
         }
     }
-    file_put_contents(eris_usage_path($owner), json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX);
-    @chmod(eris_usage_path($owner), 0600);
+    $path = eris_usage_path($owner);
+    $tmp = tempnam(dirname($path), 'usage-');
+    $encoded = json_encode($data, JSON_UNESCAPED_SLASHES);
+    if (!$tmp || $encoded === false || file_put_contents($tmp, $encoded) !== strlen($encoded) || !rename($tmp, $path)) {
+        if ($tmp) @unlink($tmp);
+        eris_usage_json(['ok' => false, 'error' => 'Usage write failed'], 500);
+    }
 }
 
 function eris_usage_today(): string
@@ -171,7 +176,21 @@ if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dayKey)) {
     $dayKey = $today;
 }
 
+// Serialize the read/update/publish cycle for all devices of this account.
+$lock = fopen(eris_usage_path($owner) . '.lock', 'c');
+if (!$lock || !flock($lock, LOCK_EX)) eris_usage_json(['ok' => false, 'error' => 'Busy'], 503);
+$file = eris_usage_load($owner);
 $cur = eris_usage_normalize_day($file['days'][$dayKey] ?? [], $dayKey);
+$eventId = $body['eventId'] ?? null;
+if ($eventId !== null) {
+    if (!is_string($eventId) || !preg_match('/^[a-f0-9-]{36}$/D', $eventId)) {
+        eris_usage_json(['ok' => false, 'error' => 'Invalid event ID'], 400);
+    }
+    if (isset($file['events'][$dayKey][$eventId])) {
+        eris_usage_json(['ok' => true, 'duplicate' => true, 'day' => $dayKey, 'usage' => $cur]);
+    }
+    $file['events'][$dayKey][$eventId] = true;
+}
 
 if (isset($body['set']) && is_array($body['set'])) {
     // Absolute replace for fields present (desktop full sync)

@@ -3,7 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { mergeAgentBranch } from '../electron/main/services/worktrees'
+import {
+  diffWorktree,
+  removeAgentWorktree,
+  mergeAgentBranch
+} from '../electron/main/services/worktrees'
 const roots: string[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
@@ -28,6 +32,44 @@ function fixture() {
   return { root, git, baseSha }
 }
 describe('worktree integration destination', () => {
+  it('retains dirty jobs and binds a refreshed clean preview to the actual commit', async () => {
+    const { root, git, baseSha } = fixture()
+    const tree = mkdtempSync(join(tmpdir(), 'eris-job-'))
+    roots.push(tree)
+    git('worktree', 'add', tree, 'fixture-work')
+    const file = join(tree, 'job.txt')
+    writeFileSync(file, 'pending')
+    expect((await diffWorktree(root, 'fixture-work', tree)).diff).toContain('job.txt')
+    expect(
+      (await mergeAgentBranch(root, 'fixture-work', { branch: 'main', baseSha, tree })).ok
+    ).toBe(false)
+    await expect(removeAgentWorktree(root, { path: tree, branch: 'fixture-work' })).rejects.toThrow(
+      'retained'
+    )
+    git('-C', tree, 'add', 'job.txt')
+    git('-C', tree, 'commit', '-m', 'snapshot')
+    git('commit', '--allow-empty', '-m', 'parallel job')
+    const { review } = await diffWorktree(root, 'fixture-work', tree)
+    expect(review?.destination).toBe(git('rev-parse', 'HEAD'))
+    expect(
+      (
+        await mergeAgentBranch(root, 'fixture-work', {
+          branch: 'main',
+          baseSha: review!.destination,
+          tree,
+          sourceSha: review!.source
+        })
+      ).ok
+    ).toBe(true)
+    expect(git('show', 'HEAD:job.txt')).toBe('pending')
+    await removeAgentWorktree(root, { path: tree, branch: 'fixture-work' })
+  })
+  it('retries branch cleanup after the merged checkout has already been removed', async () => {
+    const { root, git } = fixture()
+    git('merge', '--ff-only', 'fixture-work')
+    await removeAgentWorktree(root, { path: join(root, 'gone'), branch: 'fixture-work' })
+    expect(git('branch', '--list', 'fixture-work')).toBe('')
+  })
   it('refuses branch switches and baseline changes without touching the checkout', async () => {
     const { root, git, baseSha } = fixture()
     git('checkout', '-b', 'unrelated')

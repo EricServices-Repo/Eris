@@ -125,7 +125,7 @@ jobs:
             out/qualification/handoff-replay.json
           if-no-files-found: warn
 
-      - name: Typecheck cloud worker
+      - name: Typecheck retired cloud worker
         run: npm ci --prefix cloud-agent --ignore-scripts && npm run typecheck --prefix cloud-agent
 
       - name: Quality harness invariants
@@ -144,7 +144,13 @@ jobs:
         env:
           ERIS_SMOKE_REPORT: out/qualification/packaged-chat-macos.json
 
-      - name: Audit desktop, tooling, and cloud worker dependencies
+      - name: Inventory desktop, tooling, and retired worker lockfiles
+        run: node scripts/dependency-inventory.cjs > dependency-inventory.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-inventory-${{ github.sha }}-${{ runner.os }}
+          path: dependency-inventory.json
+      - name: Audit desktop, tooling, and retired cloud worker dependencies
         run: npm run audit:security
 
       - name: Upload qualification evidence

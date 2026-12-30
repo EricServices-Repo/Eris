@@ -3,6 +3,7 @@ import type { PlacementStep } from './vram-fit'
 export interface LoadedModelFacts {
   ref: string
   contextSize: number
+  sequences?: number
   /** Settings request which produced this allocation, not the allocated size. */
   requestedContext?: number
   trainContextSize?: number
@@ -21,7 +22,9 @@ export function recordLoadedModel(facts: LoadedModelFacts) {
 }
 /** The resident model's context was rebuilt, so its window may have changed size. */
 export function updateLoadedAllocation(
-  facts: Partial<Pick<LoadedModelFacts, 'contextSize' | 'trainContextSize' | 'kvBytes'>>
+  facts: Partial<
+    Pick<LoadedModelFacts, 'contextSize' | 'trainContextSize' | 'kvBytes' | 'sequences'>
+  >
 ) {
   if (!loaded) return
   if (!facts.contextSize || facts.contextSize <= 0) return clearLoadedModel()
