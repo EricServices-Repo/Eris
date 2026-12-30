@@ -52,6 +52,7 @@ export class ProcessRecallStore {
       if ((controls.revision ?? 0) !== header.controlsRevision) return metrics()
       const lease = store.token(key)
       const cap = Math.min(policy.maxThreadMiB, budget.maxThreadMiB) * 1024 ** 2
+      const maxRecords = Math.min(policy.maxMessages, budget.maxMessages)
       const reservation = store.reserve(key, cap + 4000000)
       if (!reservation) return metrics()
       const segments: ContextPage['records'][] = []
@@ -64,17 +65,27 @@ export class ProcessRecallStore {
       const corruptOrdinals = new Set<number>()
       try {
         for (let n = 0; n < 256; n++) {
+          if (lease !== store.token(key)) return metrics()
           const page = db.contextPage(id, before, 2000000, offset)
           if (!page || page.revision !== header.revision || page.sourceEpoch !== header.sourceEpoch)
             return metrics()
-          segments.push(page.records)
-          count += page.records.length
-          for (const row of page.records) bytes += Buffer.byteLength(JSON.stringify(row.message)) * 4 + 512
+          // Pages are newest first, with records in chronological order within each page.
+          // Keep only a suffix that fits before retaining a page across an await.
+          let start = page.records.length
+          while (start && count < maxRecords) {
+            const cost = Buffer.byteLength(JSON.stringify(page.records[start - 1]!.message)) * 4 + 512
+            if (bytes + cost > cap) break
+            bytes += cost
+            count++
+            start--
+          }
+          if (start < page.records.length) segments.push(page.records.slice(start))
+          partial ||= start > 0
           partial ||= page.omitted > 0 || Boolean(page.metadataOmitted)
           for (const ordinal of page.corruptOrdinals ?? []) corruptOrdinals.add(ordinal)
           corruptRecords += page.corruptRecords ?? 0
           if (page.done) break
-          if (bytes >= cap || count >= Math.min(policy.maxMessages, budget.maxMessages) || n === 255) {
+          if (start > 0 || bytes >= cap || count >= maxRecords || n === 255) {
             partial = true
             break
           }

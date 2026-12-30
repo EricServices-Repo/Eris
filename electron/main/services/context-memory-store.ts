@@ -1004,16 +1004,20 @@ export class ContextMemoryStore {
     const semanticIds: number[] = []
     if (options.explicitSearch && options.semanticScores && !sensitive.test(query)) {
       const eligibleRows: { id: number; text: string }[] = []
-      for (let i = records.length - 1; i >= Math.max(0, records.length - 96); i--) {
+      // Excluded rows must not consume the entire reranking pool. Bound both
+      // the scan and the materialized text passed to the CPU utility.
+      for (let i = records.length - 1; i >= Math.max(0, records.length - 512) && eligibleRows.length < 96; i--) {
         const row = records.get(i)
         if (!row || covered.has(row.message.id) || row.message.id === options.excludeId ||
           recallExcluded(row, controls, forgotten, options.projectRoot)) continue
         const text = row.message.content.slice(0, 512)
         if (text.trim() && !sensitive.test(text)) eligibleRows.push({ id: firstRow + i, text })
       }
-      const scores = await options.semanticScores(query, eligibleRows.map((r) => r.text), options.signal)
+      const scores = eligibleRows.length
+        ? await options.semanticScores(query, eligibleRows.map((r) => r.text), options.signal)
+        : null
       options.signal?.throwIfAborted()
-      if (scores?.length === eligibleRows.length) {
+      if (scores?.length === eligibleRows.length && scores.every(s => Number.isFinite(s) && Math.abs(s) <= 1.00001)) {
         for (const hit of eligibleRows.map((row, i) => ({ ...row, score: scores[i]! }))
           .filter((row) => row.score >= 0.5).sort((a, b) => b.score - a.score).slice(0, 8)) {
           semanticIds.push(hit.id)
