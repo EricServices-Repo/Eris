@@ -45,9 +45,9 @@ export function replayChatJob(job: ChatJobSnapshot, target: ChatEventTarget): vo
         'chat:outcome'
       ].includes(item.channel)
     )
-      target.send(item.channel, ['chat:tool', 'chat:diff', 'chat:done', 'chat:error'].includes(item.channel)
+      target.send(item.channel, ['chat:tool', 'chat:diff'].includes(item.channel)
         ? { ...item.payload, replayed: true, revision: item.sequence } : item.payload)
-  if (job.timeline) target.send('chat:phase', { requestId: job.id, ...job.timeline.current, revision: job.cursor })
+  if (job.timeline && ['running', 'queued'].includes(job.status)) target.send('chat:phase', { requestId: job.id, ...job.timeline.current, revision: job.cursor })
   const { pendingReply: _intent, ...snapshot } = job
   target.send('chat:job-snapshot', { requestId: job.id, job: snapshot })
   // Reattach to the host-owned result; never reconstruct or append a reply in UI.
@@ -56,13 +56,13 @@ export function replayChatJob(job: ChatJobSnapshot, target: ChatEventTarget): vo
   const reply = terminal?.payload.reply
   if (job.status === 'failed')
     target.send('chat:error', {
-      requestId: job.id,
+      requestId: job.id, revision: job.cursor,
       error: job.persistenceError ?? 'Previous task failed',
       reply
     })
   else if (!['queued', 'running'].includes(job.status))
     target.send('chat:done', {
-      requestId: job.id,
+      requestId: job.id, revision: job.cursor,
       aborted: job.status === 'stopped',
       incomplete: job.status === 'incomplete',
       reply

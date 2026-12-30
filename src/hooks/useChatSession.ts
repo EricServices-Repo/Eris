@@ -23,7 +23,7 @@ import type {
   ModelInfo,
   SkillRecord
 } from '@/shared/settings-schema'
-import { RequestLifecycle, reduceRequestStream, requestStream } from '@/shared/request-stream'
+import { PendingStream, RequestLifecycle, reduceRequestStream, requestStream } from '@/shared/request-stream'
 import { finalizePostedAnswer, upsertTerminalReply } from '@/shared/posted-answer'
 import type { OpenTab } from '@/features/editor/EditorArea'
 import type {
@@ -164,6 +164,7 @@ export function useChatSession({
   const pendingDiffsRef = useRef(pendingDiffs)
   pendingDiffsRef.current = pendingDiffs
   const [activeCheckpointId, setActiveCheckpointId] = useState<string | null>(null)
+  const lookupStream = useRef<PendingStream | null>(null)
   const lifecycle = useRef(new RequestLifecycle())
   const typedPhaseRequestRef = useRef<string | null>(null)
   const currentPhaseRef = useRef<string>('')
@@ -226,10 +227,13 @@ export function useChatSession({
       setReasoningBuffer('')
       setStreaming(false)
     }
+    const pending = new PendingStream()
+    lookupStream.current = pending
     const lastIdAtLookup = lastRequestIdRef.current
     void window.ide
       .getLatestChatJob(selectedThread)
       .then(async (job) => {
+        if (lookupStream.current === pending) lookupStream.current = null
         if (cancelled || !job || (activeThreadRef.current?.id ?? null) !== selectedThread) return
         const action = chatRestoreAction(job, { threadId: selectedThread, workspacePath }, {
           activeId: requestIdRef.current,
@@ -277,7 +281,7 @@ export function useChatSession({
         requestThreadIdRef.current = job.threadId
         if (job.threadId) recentRequestsRef.current.set(job.id, { threadId: job.threadId, workspacePath: job.workspacePath })
         requestWorkspacePathRef.current = job.workspacePath
-        stream.current = requestStream(job.id, job.answer, job.streamSequence)
+        stream.current = pending.restore(job.id, job.answer, job.streamSequence)
         const restoredTools = new Map<string, ToolActivityItem>()
         const restoredDiffs = new Map<string, PendingDiff>()
         let restoredCheckpoint: string | null = null
@@ -350,8 +354,9 @@ export function useChatSession({
           }))
         }
       })
-      .catch(() => undefined)
+      .catch(() => { if (lookupStream.current === pending) lookupStream.current = null })
     return () => {
+      if (lookupStream.current === pending) lookupStream.current = null
       cancelled = true
     }
   }, [activeThread?.id, activeThreadRef, setActiveThread, settingsRef, workspacePath])
@@ -862,7 +867,10 @@ export function useChatSession({
     })
     const receive = (type: 'thinking' | 'reasoning' | 'answer') =>
       (event: { requestId: string; chunk: string; replace?: boolean; streamSequence?: number }) => {
-        if (event.requestId !== requestIdRef.current) return
+        if (event.requestId !== requestIdRef.current) {
+          lookupStream.current?.record({ ...event, type })
+          return
+        }
         const next = reduceRequestStream(stream.current, { ...event, type })
         if (next === stream.current) return
         stream.current = next

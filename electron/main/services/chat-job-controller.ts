@@ -299,8 +299,8 @@ export async function stageChatReply(id: string, intent: NonNullable<ChatJobSnap
   const job = jobs.get(id)
   if (!job || !job.threadId || !active(job)) throw new Error('Chat task is no longer active')
   job.pendingReply = structuredClone(intent)
-  // A job-file failure must not prevent the canonical transcript write.
-  await persistNow(job).catch(() => undefined)
+  if (intent.outcome) await persistNow(job)
+  else await persistNow(job).catch(() => undefined)
 }
 
 export async function recoverChatReply(
@@ -309,7 +309,7 @@ export async function recoverChatReply(
 ): Promise<ChatJobSnapshot> {
   const job = jobs.get(snapshot.id)
   const intent = job?.pendingReply
-  if (!job || !intent || !job.threadId || job.status !== 'stopped' ||
+  if (!job || !intent || !job.threadId || !['stopped', 'failed'].includes(job.status) ||
       job.workspacePath !== snapshot.workspacePath || job.threadId !== snapshot.threadId)
     return snapshot
   const { reply, userSequence, userCreatedAt } = intent
@@ -318,17 +318,42 @@ export async function recoverChatReply(
         reply.contextResult?.taskId !== job.id || reply.role !== 'assistant' ||
         !Number.isSafeInteger(userSequence) || userSequence < 1 || !Number.isFinite(userCreatedAt))
       throw new Error('Invalid reply journal')
+    const outcome = intent.outcome
+    if (outcome && (outcome.task.taskId !== job.id || outcome.task.threadId !== job.threadId ||
+        outcome.task.revision !== outcome.revision || !outcome.task.result ||
+        outcome.terminal !== reply.contextResult.terminal ||
+        !['done', 'stopped', 'incomplete'].includes(outcome.terminal)))
+      throw new Error('Invalid task outcome revision')
+    const store = outcome ? await import('./task-store') : undefined
+    const assertCurrent = () => {
+      if (!outcome || !store) return
+      const current = store.previousTask(outcome.task.scope.workspaceRoot, job.threadId)
+      if (current?.taskId !== job.id || current.revision > outcome.revision)
+        throw new Error('Stale task revision')
+    }
+    assertCurrent()
     const saved = await append(job.workspacePath, job.threadId, reply, undefined,
       { sequence: userSequence, createdAt: userCreatedAt })
     const canonical = saved.messages.find(m => m.id === reply.id && m.role === 'assistant')
     if (!canonical) throw new Error('Reply is outside the current conversation')
+    assertCurrent()
+    if (outcome && store) store.saveTask(outcome.task)
     if (job.pendingReply === intent) {
+      const status = outcome?.terminal ?? 'stopped'
+      const next = structuredClone(job)
+      next.status = status
+      next.statusText = status === 'done' ? 'Done' : status === 'incomplete' ? 'Incomplete' : 'Stopped'
+      if (outcome) next.timeline = transitionTaskTimeline(job.id, undefined, { phase: status, source: 'recovery' })
+      delete next.pendingReply
+      next.cursor = (job.cursor ?? job.events.at(-1)?.sequence ?? 0) + 1
+      next.events = next.events.filter(event => event.channel !== 'chat:error' && event.channel !== 'chat:done')
+      next.events.push({ sequence: next.cursor, at: new Date().toISOString(), channel: 'chat:done',
+        payload: { requestId: job.id, aborted: status === 'stopped', incomplete: status === 'incomplete', reply: canonical } })
+      if (next.events.length > MAX_EVENTS) next.events.shift()
+      await persistNow(next, false)
+      Object.assign(job, next)
       delete job.pendingReply
-      job.cursor = (job.cursor ?? job.events.at(-1)?.sequence ?? 0) + 1
-      job.events.push({ sequence: job.cursor, at: new Date().toISOString(), channel: 'chat:done',
-        payload: { requestId: job.id, aborted: true, reply: canonical } })
-      if (job.events.length > MAX_EVENTS) job.events.shift()
-      await persistNow(job, false)
+      delete job.persistenceError
     }
     return structuredClone(job)
   } catch {
@@ -346,7 +371,7 @@ export function finishChatJob(id: string, status: ChatJobStatus): void {
     }
     return
   }
-  delete job.pendingReply
+  if (status !== 'failed' || !job.pendingReply?.outcome) delete job.pendingReply
   job.status = status
   if (status !== 'running' && status !== 'queued')
     job.timeline = transitionTaskTimeline(id, job.timeline, {

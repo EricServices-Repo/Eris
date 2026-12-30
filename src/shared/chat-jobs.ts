@@ -15,6 +15,11 @@ export type ChatJobSnapshot = {
   submissionDigest?: string
   pendingReply?: {
     version: 1
+    outcome?: {
+      revision: number
+      task: import('./task-contract').TaskContract
+      terminal: 'done' | 'incomplete' | 'stopped'
+    }
     userSequence: number
     userCreatedAt: number
     reply: import('./settings-schema').ChatMessage

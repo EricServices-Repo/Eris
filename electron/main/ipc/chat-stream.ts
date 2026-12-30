@@ -15,7 +15,7 @@ import {
 } from '../services/chat-submission'
 import { foregroundTasks } from '../services/foreground-tasks'
 import { getChat, appendChatMessage, scopeChatSource } from '../services/chats'
-import { compactHistory } from '../services/chat-prompt'
+import { executionHistory } from '../services/history-selection'
 import { contextBudgetTokens, prepareContextBudget } from '../services/agent/context-budget'
 import {
   allocateContext,
@@ -190,6 +190,7 @@ export function registerChatStreamIpc(): void {
           text: userText,
           model: payload.model,
           mode: payload.mode,
+          action: payload.prompt?.action,
           manualAgentId: payload.agentId,
           fileNames: payload.prompt?.attachments.map((file) => file.name),
           previousAgentId: [...(history ?? [])].reverse().find((message) => message.role === 'assistant')?.agentId,
@@ -308,7 +309,8 @@ export function registerChatStreamIpc(): void {
           let replySnapshot: ChatMessage | undefined
           let effects: Effects = { verifiedAfterLastEdit: false, verificationState: 'not-run',
             mixedEditOwners: false, observedCheck: false }
-          const persistReply = async (terminal: string) => {
+          let outcomeTask: import('../../../src/shared/task-contract').TaskContract | undefined
+          const persistReply = async (terminal: 'done' | 'incomplete' | 'stopped' | 'failed') => {
             if (!contextThreadId) return true
             publish('chat:phase', { requestId, phase: 'persistence', source: 'storage', reason: 'Saving the response' })
             const { content, thinking, reasoning } = finalizePostedAnswer(
@@ -318,7 +320,7 @@ export function registerChatStreamIpc(): void {
               replyAssets.length > 0,
               visibleReasoning
             )
-            if (!content && !replyAssets.length && terminal !== 'stopped' && terminal !== 'incomplete') return true
+            if (!content && !replyAssets.length && !outcomeTask && terminal !== 'stopped' && terminal !== 'incomplete') return true
             replySnapshot = {
               id: `${requestId}:assistant`,role:'assistant',content,thinking:thinking || undefined,reasoning:reasoning || undefined,
               assets:replyAssets.length ? [...replyAssets] : undefined,
@@ -337,9 +339,13 @@ export function registerChatStreamIpc(): void {
               if (dependencies && !selectedPaths.length)
                 dependencies = { ...dependencies, complete: false }
               replySnapshot.contextResult = {...replySnapshot.contextResult!,dependencies}
+              await flushTaskLedger(requestId)
               if (anchor) await stageChatReply(requestId, {
+                outcome: outcomeTask && terminal !== 'failed'
+                  ? { task: outcomeTask, revision: outcomeTask.revision, terminal } : undefined,
                 version: 1, userSequence: anchor.sequence, userCreatedAt: anchor.createdAt, reply: replySnapshot
               })
+              if (outcomeTask && terminal !== 'failed') saveTask(outcomeTask)
               const saved = await appendChatMessage(workspacePath, contextThreadId, replySnapshot, undefined, anchor)
               replySnapshot = saved.messages.find(message => message.id === replySnapshot!.id) ?? replySnapshot
               return true
@@ -568,9 +574,9 @@ export function registerChatStreamIpc(): void {
                       .map((item) => item.text)
                       .join(' ')
                   },
-                  coveredSourceIds: compactHistory(
+                  coveredSourceIds: executionHistory(
                     canonicalHistory ?? payload.prompt.history,
-                    historyChars(allocation)
+                    historyChars(allocation), turnPlan.task
                   ).coveredSourceIds,
                   tokens: allocation.recallTokens,
                   projectRoot: turnPlan.task?.scope.projectRoot ?? null,
@@ -1195,7 +1201,8 @@ export function registerChatStreamIpc(): void {
                     runIncomplete = true
                   }
                 }
-                saveTask(completedTask)
+                if (anchor) outcomeTask = completedTask
+                else saveTask(completedTask)
                 if (completedTask.result?.fileReceipt)
                   completionEvidence.remainingFileCount = completedTask.result.requirements?.reduce(
                     (count, item) => count + item.remainingPaths.length, 0)
@@ -1215,7 +1222,7 @@ export function registerChatStreamIpc(): void {
                 })
               }
             }
-            await flushTaskLedger(requestId)
+            if (!contextThreadId) await flushTaskLedger(requestId)
             flushStreamChunks()
             persistRun({ status: runIncomplete ? 'incomplete' : 'done' })
             recordTelemetry(runIncomplete ? 'incomplete' : 'done')
@@ -1275,7 +1282,8 @@ export function registerChatStreamIpc(): void {
                     terminal: 'stopped'
                   })
                   completionEvidence.requirements = stopped.result?.requirements
-                  saveTask(stopped)
+                  if (anchor) outcomeTask = stopped
+                  else saveTask(stopped)
                   if (stopped.result?.fileReceipt)
                     completionEvidence.remainingFileCount = stopped.result.requirements?.reduce(
                       (count, item) => count + item.remainingPaths.length, 0)
