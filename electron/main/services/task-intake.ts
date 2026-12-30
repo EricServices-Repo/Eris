@@ -58,12 +58,15 @@ const skip = new Set([
 /** Hash only named patch targets. Fail closed for links, large sets or non-files. */
 export function fileReceipt(task: TaskContract) {
   const { projectRoot, workspaceRoot } = task.scope
-  const targets = task.requested?.targetFiles
+  const source = task.requested?.resumeSource
+  const targets = source?.paths ?? task.requested?.targetFiles
+  if (source && task.requested?.targetFiles.some(name => !source.paths.includes(name))) return
   if (!projectRoot || !workspaceRoot || !task.authority.edit || task.recommendations.length ||
       task.requested?.artifact !== 'patch' || !targets?.length || targets.length > 100) return
   try {
     const prefix = relative(workspaceRoot, projectRoot).replace(/\\/g, '/')
     const hash = createHash('sha256')
+    if (source) hash.update(JSON.stringify(['resume', source.text, task.requested.targetFiles]))
     let bytes = 0
     for (const name of targets) {
       const normalized = name.replace(/\\/g, '/')
@@ -429,7 +432,8 @@ export function captureTaskInput(input: TaskInput) {
       : (inheritedRoot ??
         (target ? (matchedRoots.length === 1 ? matchedRoots[0]!.root : null) : root))
   const prior = input.priorTask
-  const priorDigest = resumeFiles && prior?.scope.workspaceRoot === root &&
+  const priorDigest = resumeFiles && prior?.threadId === (input.threadId ?? null) &&
+    prior.scope.workspaceRoot === root &&
     prior?.scope.projectRoot === selected && prior?.result?.fileReceipt && selected
     ? fileReceipt(prior)?.digest : undefined
   const pages = selected && input.plan.mode === 'agent' && input.plan.intent === 'edit' &&
@@ -539,6 +543,12 @@ export function compileTaskContract(snapshot: ReturnType<typeof captureTaskInput
     destination: requestedReading.destination,
     targetFiles: resumeFiles ? remainingFiles : chosenPage ? [chosenPage] : input.resolution?.targetFiles ?? fileRequest?.paths ?? [],
     ...(resumeFiles ? { resumeFileRequirements: true, targetReason: 'remaining files from the prior task' } : {}),
+    ...(resumeFiles && remainingFiles.length && prior?.requested ? {
+      resumeSource: prior.requested.resumeSource ?? {
+        text: prior.originalText.slice(0, 1200),
+        paths: [...prior.requested.targetFiles]
+      }
+    } : {}),
     ...(chosenPage ? { targetReason: input.selectedEditTarget === chosenPage ? 'chosen by user' : pageTargets!.reason } : {}),
     ...(targetQuestion ? { targetQuestion } : {}),
     state: referenceBlocked || (resumeFiles && !remainingFiles.length) || (fileRequest && fileRequest.state !== 'resolved')
@@ -584,7 +594,7 @@ export function compileTaskContract(snapshot: ReturnType<typeof captureTaskInput
   if (resumeFiles && remainingFiles.length && prior && reading.artifact === 'patch') {
     reading.obligations = [...reading.obligations, {
       id: 'resume-file-requirements', kind: 'implementation',
-      text: `Apply the earlier request only to the remaining target files. Earlier request: ${prior.originalText.slice(0, 1200)}`
+      text: `Apply the earlier request only to the remaining target files. Earlier request: ${requested.resumeSource?.text ?? prior.originalText.slice(0, 1200)}`
     }]
   }
   // Implementing referenced recommendations makes each one a separate obligation —
