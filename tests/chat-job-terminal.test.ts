@@ -268,3 +268,16 @@ it('keeps phase revisions separate across tabs and fences a late lookup after te
   publish('chat:done', { requestId: id })
   await flushChatJobs()
 })
+
+it('does not reapply effects or stale terminal revisions after restoring a snapshot', () => {
+  const requests = new RequestLifecycle()
+  requests.phase('a', 'approval', 15)
+  expect(requests.observe('a', 14)).toBe(false)
+  expect(requests.observe('a', 16)).toBe(true)
+  expect(requests.get('a')?.stage).toBe('awaiting-user')
+  expect(requests.observe('a', 16)).toBe(false)
+  expect(requests.advance('a', 'terminal', 15)).toBe(false)
+  expect(requests.advance('a', 'terminal', 17)).toBe(true)
+  expect(requests.observe('a', 18)).toBe(false)
+  expect(requests.observe('b', 1)).toBe(true)
+})

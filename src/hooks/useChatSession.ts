@@ -152,6 +152,8 @@ export function useChatSession({
     agentId: string
   } | null>(null)
   const [chatMode, setChatMode] = useState<ChatMode>('agent')
+  const mode = chatMode === 'ask' || chatMode === 'answer' ? 'ask' : 'agent'
+  const action = chatMode === 'ask' ? 'inspect' : chatMode === 'agent' ? undefined : chatMode
   const [queuedDrafts, setQueuedDrafts] = useState<QueuedChatDraft[]>([])
   const queueScopeRef = useRef({ workspacePath, threadId: activeThread?.id })
   queueScopeRef.current = { workspacePath, threadId: activeThread?.id }
@@ -450,7 +452,7 @@ export function useChatSession({
       // Paint Working immediately — don't wait on status/plan probes for first UI feedback.
       setAgentStatus('Working…')
       setStreaming(true)
-      if (chatMode === 'agent') {
+      if (mode === 'agent') {
         setPendingDiffs([])
         setActiveCheckpointId(null)
       }
@@ -571,8 +573,8 @@ export function useChatSession({
 
         const selected = selectedModel || settings.models.defaultModel || 'auto'
         const runModel = opts?.retry?.model ?? selected
-        const runMode =
-          opts?.forceRoute === 'tools' ? 'agent' : (opts?.retry?.prompt.mode ?? chatMode)
+        const original = opts?.retry?.prompt ?? opts?.queued?.prompt
+        const runMode = original?.mode ?? mode
         const runAgentId = opts?.agentId ?? opts?.retry?.prompt.agentId ?? selectedAgentId
         setRouteLabel('Resolving task and project…')
         routeMetaRef.current = {
@@ -648,6 +650,7 @@ export function useChatSession({
             history: []
           }),
           mode: runMode,
+          action: original ? original.action : action,
           agentId: runAgentId,
           threadId: thread.id
         }
@@ -667,7 +670,7 @@ export function useChatSession({
           model: runModel,
           agentId: runAgentId === 'auto' ? undefined : runAgentId,
           mode: runMode,
-          forceRoute: opts?.forceRoute,
+          forceRoute: prompt.action === 'answer' ? 'answer' : opts?.forceRoute,
           preserveModelSelection: opts?.retry !== undefined,
           workspacePath,
           threadId: thread.id,
@@ -773,9 +776,9 @@ export function useChatSession({
       workspacePath,
       model: selectedModel || settings?.models.defaultModel || 'auto',
       agentId: selectedAgentId,
-      mode: chatMode,
+      mode,
       prompt: {
-        threadId, text, mode: chatMode, agentId: selectedAgentId, skillIds, history: [],
+        threadId, text, mode, action, agentId: selectedAgentId, skillIds, history: [],
         attachments: files.map((file) => {
           const tab = tabsRef.current.find((entry) => entry.path === file.path)
           const open = tab && tab.loaded !== false ? snapshotTab(tab) : undefined
@@ -912,8 +915,8 @@ export function useChatSession({
       delegationsRef.current = next
       setDelegations(next)
     })
-    const offTool = window.ide.onChatTool(({ requestId, tool }) => {
-      if (requestId !== requestIdRef.current) return
+    const offTool = window.ide.onChatTool(({ requestId, tool, revision }) => {
+      if (requestId !== requestIdRef.current || !lifecycle.current.observe(requestId, revision)) return
       if (tool.status !== 'running') {
         lastToolRef.current = `${tool.name}${tool.path ? ` ${tool.path}` : ''}`
       }
@@ -933,8 +936,8 @@ export function useChatSession({
         return next
       })
     })
-    const offDiff = window.ide.onChatDiff(({ requestId, diff, replayed }) => {
-      if (requestId !== requestIdRef.current) return
+    const offDiff = window.ide.onChatDiff(({ requestId, diff, replayed, revision }) => {
+      if (requestId !== requestIdRef.current || !lifecycle.current.observe(requestId, revision)) return
       for (const path of diff.path.split(' → ')) changedFiles.current.add(path.replace(/\\/g, '/'))
       setActiveCheckpointId(diff.checkpointId)
       const autoKeep = Boolean(settingsRef.current?.agent.autoKeepDiffs)
@@ -1143,9 +1146,9 @@ export function useChatSession({
       setRouteLabel(taskSummaryRef.current ? `${taskSummaryRef.current} · ${modelLabel}` : `${name} · ${modelLabel}`)
     })
     // Reconcile old snapshots without touching the active request's buffers or status.
-    const reconcileLateReply = (requestId: string, reply?: ChatMessage) => {
+    const reconcileLateReply = (requestId: string, reply?: ChatMessage, revision?: number) => {
       const recent = recentRequestsRef.current.get(requestId)
-      if (!lifecycle.current.advance(requestId, 'terminal')) return
+      if (!lifecycle.current.advance(requestId, 'terminal', revision)) return
       if (!recent || recent.workspacePath !== workspacePath || !reply) return
       if (activeThreadRef.current?.id === recent.threadId) {
         const merged = upsertTerminalReply(activeThreadRef.current, reply)
@@ -1154,13 +1157,13 @@ export function useChatSession({
       }
       setThreads(previous => previous.map(thread => thread.id === recent.threadId ? upsertTerminalReply(thread, reply) : thread))
     }
-    const offDone = window.ide.onChatDone(({ requestId, aborted, reply, blockedReason }) => {
+    const offDone = window.ide.onChatDone(({ requestId, revision, aborted, reply, blockedReason }) => {
       const matches = requestId === requestIdRef.current || requestId === lastRequestIdRef.current
       if (!matches) {
-        reconcileLateReply(requestId, reply)
+        reconcileLateReply(requestId, reply, revision)
         return
       }
-      if (!lifecycle.current.advance(requestId, 'terminal')) return
+      if (!lifecycle.current.advance(requestId, 'terminal', revision)) return
       lastTerminalWasErrorRef.current = false
       if (blockedReason && requestId === requestIdRef.current && lastTurnRef.current) setBlockedRetry({ threadId: lastTurnRef.current.threadId, reason: blockedReason })
       if (paintRaf.current) {
@@ -1211,12 +1214,12 @@ export function useChatSession({
       setAnswerBuffer('')
       setStreaming(false)
     })
-    const offError = window.ide.onChatError(({ requestId, error, reply }) => {
+    const offError = window.ide.onChatError(({ requestId, revision, error, reply }) => {
       if (requestId !== requestIdRef.current && requestId !== lastRequestIdRef.current) {
-        reconcileLateReply(requestId, reply)
+        reconcileLateReply(requestId, reply, revision)
         return
       }
-      if (!lifecycle.current.advance(requestId, 'terminal')) return
+      if (!lifecycle.current.advance(requestId, 'terminal', revision)) return
       lastTerminalWasErrorRef.current = true
       if (paintRaf.current) { cancelAnimationFrame(paintRaf.current); paintRaf.current = 0 }
       const threadId = requestThreadIdRef.current

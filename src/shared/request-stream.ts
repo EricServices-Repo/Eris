@@ -49,6 +49,11 @@ export class RequestLifecycle {
     return true
   }
 
+  observe(id: string, revision?: number) {
+    const prior = this.states.get(id)
+    return this.advance(id, prior?.stage ?? 'running', revision)
+  }
+
   phase(id: string, phase: NonNullable<Progress['phase']>, revision?: number) {
     return this.advance(id, phase === 'approval' ? 'awaiting-user' :
       phase === 'queued' ? 'queued' : 'running', revision, phase)

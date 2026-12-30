@@ -613,6 +613,7 @@ export interface ChatTurnContext {
   manualAgentId?: string | null
   selectedModel: string
   mode: 'ask' | 'agent'
+  respectProfile?: boolean
   /** User override from "Needed tools" / "Just a question" */
   forceRoute?: 'tools' | 'answer'
   /** Agent that spoke last in this thread, so a follow-up can stay with them. */
@@ -628,6 +629,7 @@ export interface ChatTurnContext {
 
 /** Structured chat turn; the main process assembles the final prompt from this. */
 export interface ChatPromptInput {
+  action?: 'answer' | 'inspect' | 'edit' | 'run'
   text: string
   displayContent?: string
   mode: 'ask' | 'agent'

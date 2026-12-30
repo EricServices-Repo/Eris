@@ -304,3 +304,33 @@ describe('implicit HTML edit targets', () => {
     expect(createTaskContract(input).requested).toMatchObject({ state: 'resolved', targetFiles: ['todo.html'] })
   })
 })
+
+it('keeps explicit controls and child prohibitions through worker changes', () => {
+  const root = workspace()
+  const full = { ...plan(), toolPolicy: 'full' as const }
+  const input = { workspacePath: root, text: 'Create demo.ts', plan: full }
+  for (const action of ['answer', 'inspect', 'edit', 'run'] as const) {
+    const task = createTaskContract({ ...input, action })
+    expect(task.authority.edit).toBe(action === 'edit')
+    expect(task.authority.externalEffects).toBe(false)
+    expect(task.authority.tools).toBe({ answer: 'none', inspect: 'read', edit: 'edit', run: 'full' }[action])
+    const child = childTaskContract(task, full, 'Inspect demo.ts. Do not edit files or run commands.', root, 'child')
+    expect(child.authority.edit).toBe(false)
+    expect(child.authority.execute).toBe('none')
+  }
+})
+
+it('resumes the missing feature by stable ID with host evidence for the other two', () => {
+  const root = workspace()
+  const input = { workspacePath: root, plan: plan(), text: 'Create auth.ts for login; create search.ts for lookup; create confirm.ts for receipts' }
+  const task = createTaskContract(input)
+  const changedFiles = ['auth.ts', 'search.ts']
+  for (const name of changedFiles) writeFileSync(join(root, name), name)
+  const priorTask = parsePersistedTask(completeChatTurnTask(task, { changedFiles, answer: 'All done', terminal: 'complete' }))
+  expect(priorTask.result?.terminal).toBe('incomplete')
+  expect(priorTask.result?.requirements?.filter(item => item.evidenceTaskId === task.taskId)).toHaveLength(2)
+  const missing = priorTask.result!.requirements!.find(item => item.state === 'not-attempted')!
+  const resumed = createTaskContract({ ...input, priorTask, text: 'Finish remaining features' })
+  expect(resumed.requested?.targetFiles).toEqual(['confirm.ts'])
+  expect(resumed.interpretation?.obligations).toContainEqual(expect.objectContaining({ id: missing.id, text: 'create confirm.ts for receipts' }))
+})

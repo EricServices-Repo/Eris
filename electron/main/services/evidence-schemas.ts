@@ -132,6 +132,7 @@ const task = z
         requirements: z.array(z.object({
           id: z.string().max(512), text,
           state: z.enum(['satisfied', 'partial', 'blocked', 'not-attempted']),
+          evidenceTaskId: id.optional(),
           evidencePaths: z.array(path).max(100), remainingPaths: z.array(path).max(100)
         })).max(100).optional()
       })

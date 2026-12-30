@@ -882,6 +882,7 @@ export async function planChatTurn(options: {
   if (
     mode === 'agent' &&
     intentNeedsMutation(intent) &&
+    !(options.context.respectProfile && options.context.manualAgentId) &&
     CEILING_RANK[agent.tools ?? 'edit'] < CEILING_RANK[requiredMutationCeiling]
   ) {
     const editor =

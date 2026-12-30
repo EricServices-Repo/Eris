@@ -2,7 +2,6 @@ import { helperModel } from './helper-model'
 import { modelDestination } from './model-destination'
 import { bindTaskReferences, type ResolvedReference } from './reference-binding'
 import { realpathSync } from 'fs'
-import { observedRequirements } from './requirement-progress'
 import type {
   AppSettings,
   ChatIntent,
@@ -10,22 +9,15 @@ import type {
   TurnPlan
 } from '../../../src/shared/settings-schema'
 import {
-  interpretationOf,
   taskIntakeBlocked,
   type IntentResolution,
-  type TaskContract,
-  type TaskTurnResult
+  type TaskContract
 } from '../../../src/shared/task-contract'
-import {
-  extractRecommendations,
-  recommendationAccounting,
-  stableHash
-} from '../../../src/shared/recommendations'
 import type { AgentRunnerEvent } from './agent/types'
 import { buildChatMessages, type BuiltChatMessage } from './chat-prompt'
 import type { ContextAllocation } from '../../../src/shared/context-allocation'
 import { planChatTurn } from './chat-router'
-import { asksToResumeFileRequirements, createTaskContract, fileReceipt } from './task-intake'
+import { asksToResumeFileRequirements, createTaskContract } from './task-intake'
 import { resolveTaskDecision } from './task-resolver'
 import { executionPlanFor } from './execution-plan'
 import { appendTaskEvent } from './task-ledger'
@@ -47,6 +39,7 @@ export interface ChatTurnInput {
   text: string
   /** Renderer-selected model; empty means the settings default. */
   model: string
+  action?: import('../../../src/shared/settings-schema').ChatPromptInput['action']
   mode?: 'ask' | 'agent'
   manualAgentId?: string | null
   fileNames?: string[]
@@ -89,6 +82,7 @@ export function planInitialChatTurn(input: ChatTurnInput): Promise<TurnPlan> {
       selectedModel: input.model || input.settings.models.defaultModel,
       mode: input.mode === 'ask' ? 'ask' : 'agent',
       manualAgentId: input.manualAgentId ?? null,
+      respectProfile: Boolean(input.action),
       previousAgentId: input.previousAgentId ?? null,
       skipModelRouter: true,
       forceRoute: input.forceRoute,
@@ -150,6 +144,7 @@ export async function resolveChatTurnContract(
     ? (input.priorTask ?? undefined)
     : previousTask(canonicalRoot, input.threadId ?? null)
   const taskInput = {
+    action: input.action,
     referenceBinding: references,
     taskId: input.requestId,
     threadId: input.threadId,
@@ -221,6 +216,7 @@ export async function resolveChatTurnContract(
         selectedModel: deferred && references?.binding.remotePolicy === 'local-only'
           ? 'auto-local' : input.model || input.settings.models.defaultModel,
         manualAgentId: input.manualAgentId ?? null,
+      respectProfile: Boolean(input.action),
         resolvedIntent: semanticIntent,
         fileNames: input.fileNames,
         previousAgentId: input.previousAgentId ?? null,
@@ -265,37 +261,7 @@ export async function resolveChatTurnContract(
   return { plan, task, semanticIntent, resolution }
 }
 
-/**
- * Record what a turn produced on its task, so the next turn in the thread can
- * refer to it: recommendations as stable objects and the files actually changed.
- */
-export function completeChatTurnTask(
-  task: TaskContract,
-  outcome: { answer: string; changedFiles: string[]; terminal: TaskTurnResult['terminal'] }
-): TaskContract {
-  const requirements = observedRequirements(task, outcome.changedFiles)
-  const missingTargets = requirements.some((item) => item.remainingPaths.length)
-  const offersAdvice =
-    ['review', 'plan'].includes(task.deliverable) ||
-    ['review', 'plan', 'design'].includes(interpretationOf(task).artifact)
-  return {
-    ...task,
-    result: {
-      terminal: outcome.terminal === 'complete' && task.requested &&
-        (missingTargets || task.requested.state !== 'resolved' ||
-          (task.requested.artifact === 'patch' && (!task.authority.edit || outcome.changedFiles.length === 0)))
-        ? 'incomplete' : outcome.terminal,
-      offeredRecommendations: offersAdvice ? extractRecommendations(outcome.answer) : [],
-      changedFiles: [...new Set(outcome.changedFiles)].sort(),
-      answerDigest: stableHash(outcome.answer),
-      ...(missingTargets && outcome.terminal !== 'error' ? { fileReceipt: fileReceipt(task) } : {}),
-      ...(requirements.length ? { requirements } : {}),
-      ...(task.recommendations.length && task.deliverable === 'patch'
-        ? { recommendationStatus: recommendationAccounting(outcome.answer, task.recommendations) }
-        : {})
-    }
-  }
-}
+export { completeChatTurnTask } from './completion-reducer'
 
 /** Role instructions are generated for the resolved route, never the renderer's guess. */
 export function buildChatTurnMessages(
