@@ -112,3 +112,5 @@ One answer bypassed inference. Raw Qwen proposed edits on all 21 remaining promp
 - #582. Supported coder families can use suffix completions on their configured connection. This sends the prefix and suffix to that endpoint.
 - #583. With CPU search and code vector caching enabled, opening a workspace or saving a file schedules local indexing. Foreground chat can interrupt indexing. Provider search needs separate disclosure permission.
 - #584. Use the preview menu to share one frame with a local vision model. Taking over or navigating clears pending frames. Frame capture is opt-in and limited to managed previews.
+
+The [chat reliability evidence index](CHAT-RELIABILITY-EVIDENCE.md) maps the 48 findings in #435 to merged work and retired requirements.

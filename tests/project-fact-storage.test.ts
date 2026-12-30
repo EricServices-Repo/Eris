@@ -3,11 +3,15 @@ import * as fs from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
-const h = vi.hoisted(() => ({ root: '', failRename: false }))
+const h = vi.hoisted(() => ({ root: '', failRename: false, flushError: '' }))
 vi.mock('fs', async (original) => {
   const actual = await original<typeof import('fs')>()
   return {
     ...actual,
+    fsyncSync: (fd: number) => {
+      if (h.flushError) throw Object.assign(new Error('flush failed'), { code: h.flushError })
+      actual.fsyncSync(fd)
+    },
     renameSync: (from: fs.PathLike, to: fs.PathLike) => {
       if (h.failRename) throw Object.assign(new Error('no space left'), { code: 'ENOSPC' })
       return actual.renameSync(from, to)
@@ -37,6 +41,7 @@ const file = join(dir, 'w.json')
 afterAll(() => fs.rmSync(h.root, { recursive: true, force: true }))
 beforeEach(() => fs.rmSync(dir, { recursive: true, force: true }))
 afterEach(() => {
+  h.flushError = ''
   h.failRename = false
   vi.useRealTimers()
 })
@@ -148,6 +153,14 @@ describe('project fact storage (#328)', () => {
     expect(activeProjectFacts('w')).toEqual([])
     expect(() => promote('Another')).toThrow(/larger than 8 MiB/)
     expect(fs.statSync(file).size).toBe(before)
+  })
+
+  it.each(['ENOSPC', 'EACCES', 'EIO'])('keeps original data on flush failure %s', code => {
+    const first = promote('Original')
+    h.flushError = code
+    expect(() => promote('Correction', first.id)).toThrow(code)
+    expect(activeProjectFacts('w')).toEqual([first])
+    expect(fs.readdirSync(dir)).toEqual(['w.json'])
   })
 
   it('keeps the previous facts and no staging file when a save fails', () => {

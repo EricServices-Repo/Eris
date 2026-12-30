@@ -227,6 +227,7 @@ export async function buildPreservedWorkerMessages(options: {
       task,
       toolsAvailable: plan.toolPolicy !== 'none',
       toolProtocol: toolProtocolFor(options.settings, plan.models.tools),
+      modelTier: options.settings.models.capabilityProfiles?.[plan.models.tools]?.tier,
       guidance: workerGuidance([
         { id: 'shared-rules', content: options.settings.agent.systemPrompt },
         { id: 'workspace-rules', content: loadWorkspaceRules(options.workspacePath) },

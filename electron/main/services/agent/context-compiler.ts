@@ -378,6 +378,7 @@ export interface CompileTaskContextInput {
   maxInputTokens: number
   /** False for answer-only turns: the request carries no tool definitions. */
   toolsAvailable?: boolean
+  modelTier?: string
   toolProtocol?: ToolCallProtocol
   /** Real counts for known text. Absent, or for unknown text, the estimate applies. */
   tokenCount?: (text: string) => number | undefined
@@ -394,7 +395,11 @@ export const contextCompilationFor = (bundle: ContextBundle) => compilations.get
 
 function contextBlocks(input: CompileTaskContextInput): ContextBlock[] {
   const taskText = JSON.stringify(modelFacingTask(input.task))
-  const protocol = taskProtocol(input.task, input.toolsAvailable !== false, input.toolProtocol)
+  let protocol = taskProtocol(input.task, input.toolsAvailable !== false, input.toolProtocol)
+  if (input.maxInputTokens >= 32768 && input.toolsAvailable !== false &&
+      (input.modelTier === 'strong' || input.modelTier === 'frontier')) {
+    protocol += '\nLead with the outcome. Tie each finding to observed evidence. For example, a passing parser check establishes syntax only. If a requested behavior could not be exercised, identify the missing check. For a review, rank findings by impact and cite the relevant path and line when known. Do not repeat tool logs.'
+  }
   const project = [input.projectFacts, input.project].filter(Boolean).join('\n\n')
   return [
     {
@@ -615,6 +620,7 @@ export function compileTaskContext(input: CompileTaskContextInput): {
       maxInputTokens: input.maxInputTokens,
       toolsAvailable: input.toolsAvailable,
       toolProtocol: input.toolProtocol,
+      modelTier: input.modelTier,
       tokenCount: input.tokenCount,
       budgetScale: input.budgetScale
     })

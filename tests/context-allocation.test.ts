@@ -17,6 +17,14 @@ const conversation = (count: number, chars: number): History =>
   }))
 
 describe('allocateContext', () => {
+  it('expands agent history without shrinking the 8K budget or overriding recall limits', () => {
+    expect(allocateContext(budget(8192), 'agent').historyTokens).toBe(532)
+    const large = allocateContext(budget(131072), 'agent', 4096)
+    expect(large.historyTokens).toBeGreaterThan(13000)
+    expect(large.recallTokens).toBe(4096)
+    expect(large.freshEvidenceTokens).toBeGreaterThan(large.inputTokens * 0.65)
+  })
+
   it('grows recall and history with the window', () => {
     for (const taskClass of ['agent', 'chat'] as const) {
       const [small, medium, large] = [8_192, 32_768, 65_536].map((window) =>
@@ -58,7 +66,7 @@ describe('allocateContext', () => {
     const allocation = allocateContext(1_000_000, 'chat')
     expect(allocation.recallTokens).toBe(RECALL_MAX_TOKENS)
     expect(allocation.historyTokens).toBe(375_000)
-    expect(allocateContext(240_000, 'agent').historyTokens).toBe(24_000)
+    expect(allocateContext(240_000, 'agent').historyTokens).toBe(44_722)
   })
 
   it('applies floors without letting them take over a tiny window', () => {

@@ -41,8 +41,11 @@ export function allocateContext(
     recallCeiling,
     scaled(input, RECALL_INPUT_SHARE, RECALL_MIN_TOKENS, RECALL_MAX_TOKENS)
   )
-  const historyTokens = scaled(
-    input,
+  // Keep small-window behavior. Allocate 20% of additional input above 32K
+  // to history, leaving at least 65% of agent input for current work.
+  const extra = taskClass === 'agent' ? Math.max(0, input - 32768) : 0
+  const historyTokens = Math.floor(extra * 0.2) + scaled(
+    input - extra,
     HISTORY_INPUT_SHARE[taskClass],
     HISTORY_MIN_TOKENS[taskClass],
     input

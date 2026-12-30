@@ -371,3 +371,20 @@ it('requires new routes in the selected project even when the answer claims succ
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+it('refuses to certify incomplete change evidence even if the agent claims success', () => {
+  const root = mkdtempSync(join(tmpdir(), 'eris-snapshot-'))
+  try {
+    const grade = () => evaluateChecks(root, [{ type: 'no_changes' },
+      { type: 'changed_files', include: [], exclude: [], exact: true }],
+      { answer: 'Done', snapshot: {}, files: {}, beforeWorkspace: {} })
+    expect(grade().every(result => result.ok)).toBe(true)
+    for (const body of [Buffer.alloc(1024 * 1024 + 1), Buffer.from([255])]) {
+      writeFileSync(join(root, 'extra.txt'), body)
+      expect(grade().every(result => !result.ok)).toBe(true)
+    }
+    rmSync(join(root, 'extra.txt'))
+    writeFileSync(join(root, '__proto__'), 'unexpected')
+    expect(grade().every(result => !result.ok)).toBe(true)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})

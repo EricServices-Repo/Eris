@@ -79,3 +79,18 @@ it('allows the compiler to mark the previous exchange historical on the same pre
   expect(next.reused).toBe(true)
   next.finish('next')
 })
+
+it('never resumes expired state after suspend even before the timer runs', () => {
+  vi.useFakeTimers()
+  try {
+    const release = vi.fn()
+    const cache = new RetainedSequence(1000)
+    const first = cache.begin('t', 'm', seed, release)
+    first.finish('hello', 'hi')
+    vi.setSystemTime(Date.now() + 1001)
+    const next = cache.begin('t', 'm', history, release)
+    expect(next.reused).toBe(false)
+    expect(release).toHaveBeenCalledWith(first.key)
+    next.finish('stop')
+  } finally { vi.useRealTimers() }
+})

@@ -62,11 +62,11 @@ The [schema](../src/shared/context-memory.ts) defaults to:
 - 25,000 retained messages/thread (500–100,000);
 - eight warm threads (1–16), 30-minute idle expiry (1–120 minutes);
 - 150 ms foreground deadline (25–2,000 ms);
-- 8,192-token maximum recall setting (128–8,192);
+- 131,072-token maximum recall setting (128–131,072);
 - remote recall sharing disabled;
 - tool output persisted for later recall, 16 MiB per thread (1–256 MiB).
 
-These are schema defaults, not proof of a user's saved values. The recall setting is a ceiling, not the amount inserted into every request. `allocateContext` starts recall at 15% of the model input budget, with reachable floor 128 and cap 8,192. Agent history starts at 10% (500 floor, 16,000 cap); tool-free chat history at 37.5% (1,000 floor, 48,000 cap). Floors cannot consume more than 25% of a very small input budget. Remaining capacity belongs to task/instructions/tools and current evidence. Packing and final adaptation can omit optional evidence further.
+These are schema defaults, not proof of a user's saved values. The recall setting is a ceiling, not the amount inserted into every request. `allocateContext` starts recall at 15% of the model input budget, with reachable floor 128 and cap 131,072. Agent history receives 10% of the first 32,768 input tokens and 20% above that threshold (500 floor). Tool-free chat history receives 37.5% (1,000 floor). Floors cannot consume more than 25% of a very small input budget. Remaining capacity belongs to task/instructions/tools and current evidence. Packing and final adaptation can omit optional evidence further.
 
 The compiler's system-context share is 55%; historical evidence is bounded behind fresh source evidence. Required task/instruction blocks cannot be silently cut. Native tokenization is used when available, with bounded work and explicit fallback; many transfer/RAM/token values remain estimates.
 

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { userDataRoot } from './paths'
 
 let busy = false
+let preempt: (() => void) | undefined
 let cancelCode: (() => void) | undefined
 let clearing: Promise<void> | undefined
 const cachePath = () => join(userDataRoot(), 'code-vectors.sqlite')
@@ -27,8 +28,8 @@ export async function clearCodeVectors() {
   try { await clearing } finally { clearing = undefined }
 }
 
-export const codeScorer = (workspace: string): ScoreDocuments =>
-  (query, documents, signal) => runBatch(query, documents, signal, workspace)
+export const codeScorer = (workspace: string, background = false): ScoreDocuments =>
+  (query, documents, signal) => runBatch(query, documents, signal, workspace, background)
 
 export type ScoreDocuments = (
   query: string, documents: string[], signal?: AbortSignal
@@ -37,11 +38,18 @@ export type ScoreDocuments = (
 /** Exclusive low-priority CPU batch. Missing, busy or slow workers leave lexical ranking intact. */
 export const scoreDocuments: ScoreDocuments = (query, documents, signal) => runBatch(query, documents, signal)
 
-async function runBatch(query: string, documents: string[], signal?: AbortSignal, workspace?: string) {
+async function runBatch(query: string, documents: string[], signal?: AbortSignal, workspace?: string, background = false) {
   signal?.throwIfAborted()
-  if (busy || !query.trim() || !documents.length || documents.length > 96) return null
+  if (!query.trim() || !documents.length || documents.length > 96) return null
   const model = join(userDataRoot(), 'models', 'embeddings', 'bge-small-en-v1.5-q8_0.gguf')
   if (!existsSync(model)) return null
+  // Foreground recall can interrupt cache warming, never another foreground call.
+  if (busy && !background && preempt) {
+    preempt()
+    await Promise.resolve()
+    signal?.throwIfAborted()
+  }
+  if (busy) return null
   busy = true
   try {
     return await new Promise<number[] | null>((resolve) => {
@@ -61,6 +69,7 @@ async function runBatch(query: string, documents: string[], signal?: AbortSignal
       const codeCache = workspace && !clearing ? {
         file: cachePath(), workspace: createHash('sha256').update(workspace).digest('hex')
       } : undefined
+      if (background) preempt = abort
       if (codeCache) cancelCode = abort
       const timer = setTimeout(abort, 5000)
       signal?.addEventListener('abort', abort, { once: true })
@@ -75,5 +84,5 @@ async function runBatch(query: string, documents: string[], signal?: AbortSignal
       } catch { abort() }
     })
   } catch { return null }
-  finally { busy = false; cancelCode = undefined }
+  finally { preempt = undefined; busy = false; cancelCode = undefined }
 }

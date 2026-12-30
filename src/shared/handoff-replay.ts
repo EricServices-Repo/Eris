@@ -1,3 +1,5 @@
+import { z } from 'zod'
+
 /** One failure family from the handoff/RAM review, by review ID. */
 export const HANDOFF_REPLAY_FAMILIES = ['HR-001', 'HR-002', 'HR-003', 'HR-004', 'HR-005'] as const
 export type HandoffReplayFamily = (typeof HANDOFF_REPLAY_FAMILIES)[number]
@@ -66,13 +68,54 @@ export function evaluateHandoffReplay(report: HandoffReplayReport | undefined) {
   return failures
 }
 
-export function handoffSummary(report: HandoffReplayReport) {
+const id = z.string().trim().min(1).max(1024)
+const markers = z.array(id).max(128)
+const outcome = z.enum(['completed', 'blocked', 'failed', 'stopped'])
+const countSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
+const replaySchema = z.object({
+  version: z.literal(1), evidence: z.literal('deterministic-scripted'),
+  rows: z.array(z.object({
+    family: z.enum([...HANDOFF_REPLAY_FAMILIES, 'accounting']), scenario: id,
+    parentTaskId: id.nullable(), taskId: id,
+    contextOrigin: z.enum(['parent-recall', 'queued-handoff', 'unrelated-request']),
+    selectedSourceIds: markers, dispatchedMarkers: markers,
+    requiredMarkers: markers, forbiddenMarkers: markers,
+    outcome, expectedOutcome: outcome, modelCalls: countSchema, dispatchedChars: countSchema
+  })).min(1).max(256),
+  resources: z.object({ reservedBytesAfter: countSchema, persistedDiagnosticJobs: countSchema })
+})
+
+// An imported report cannot set its own passing criteria or omit a negative case.
+const requiredCases = [
+  ['HR-001', 'unrelated-request', 'completed', 'UNRELATED-REQUEST'],
+  ['HR-001', 'unrelated-request', 'completed', 'PARENT-ONLY-ZURICH'],
+  ['HR-002', 'queued-handoff', 'blocked', 'PARENT-ONLY-ZURICH'],
+  ['HR-002', 'queued-handoff', 'completed', 'PARENT-ONLY-ZURICH'],
+  ['HR-003', 'queued-handoff', 'completed', '"language":"Python"'],
+  ['HR-004', 'queued-handoff', 'completed', 'REQUIRED-HALF-EVEN'],
+  ['HR-005', 'parent-recall', 'completed', 'PARENT-ONLY-ZURICH'],
+  ['accounting', 'queued-handoff', 'stopped', 'PARENT-ONLY-ZURICH'],
+  ['accounting', 'queued-handoff', 'completed', 'PARENT-ONLY-ZURICH']
+] as const
+
+export function handoffSummary(input: unknown) {
+  const report = replaySchema.parse(input)
   const children = report.rows.filter(row => row.parentTaskId !== null)
   const count = (outcome: HandoffReplayOutcome) => children.filter(row => row.outcome === outcome).length
   const failures = evaluateHandoffReplay(report)
+  for (const [family, origin, expected, marker] of requiredCases) {
+    const forbidden = family === 'HR-005' || expected !== 'completed'
+    const present = report.rows.some(row => row.family === family && row.contextOrigin === origin &&
+      row.outcome === expected && (forbidden ? row.forbiddenMarkers : row.requiredMarkers).includes(marker))
+    if (!present) failures.push('Missing required replay case ' + family + ' ' + expected)
+  }
   const seen = new Set<string>()
   for (const row of report.rows) {
-    const key = JSON.stringify([row.family, row.scenario, row.taskId])
+    const key = row.taskId
+    if ((row.contextOrigin === 'queued-handoff') !== Boolean(row.parentTaskId))
+      failures.push('Inconsistent replay parent')
+    if (row.parentTaskId && !row.selectedSourceIds.includes('constraint'))
+      failures.push('Missing planted constraint source')
     if (seen.has(key)) failures.push('Duplicate replay row')
     seen.add(key)
     if (!row.taskId || !row.scenario || row.taskId === row.parentTaskId ||

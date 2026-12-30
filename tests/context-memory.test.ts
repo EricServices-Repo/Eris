@@ -504,3 +504,21 @@ it('limits CPU search to explicit, eligible conversation sources and keeps lexic
   })
   expect(fallback.prompt.text).toContain('OAuth callback handler')
 })
+
+it('backfills the bounded CPU pool past covered history and omits forgotten text', async () => {
+  const store = new ContextMemoryStore()
+  const covered = Array.from({ length: 110 }, (_, i) => message(String(i), 'covered ' + i))
+  install(store, 'search', [message('old', 'OAuth callback handler'), ...covered])
+  const result = await store.select('search', 'login', {
+    explicitSearch: true, coveredSourceIds: covered.map(m => m.id),
+    semanticScores: async (_, documents) => {
+      expect(documents).toEqual(['OAuth callback handler'])
+      return [0.9]
+    }
+  })
+  expect(result.prompt.text).toContain('OAuth callback handler')
+  store.clear('search')
+  install(store, 'search', covered, 2)
+  await store.select('search', 'login', { explicitSearch: true, coveredSourceIds: covered.map(m => m.id),
+    semanticScores: async () => { throw new Error('No eligible text') } })
+})

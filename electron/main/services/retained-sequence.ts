@@ -15,6 +15,7 @@ type Slot = {
   identity: string
   release: (key: string) => void
   expected?: string
+  expiresAt?: number
   timer?: ReturnType<typeof setTimeout>
 }
 
@@ -38,7 +39,7 @@ export class RetainedSequence {
 
   begin(namespace: string, identity: string, history: readonly Message[], release: Slot['release']) {
     const idle = this.idle
-    const reuse = idle && idle.namespace === namespace && idle.identity === identity &&
+    const reuse = idle && (idle.expiresAt ?? 0) > Date.now() && idle.namespace === namespace && idle.identity === identity &&
       idle.expected === digest(history)
     if (idle) {
       clearTimeout(idle.timer)
@@ -67,6 +68,7 @@ export class RetainedSequence {
           this.idle.release(this.idle.key)
         }
         slot.expected = digest([...history, { role: 'user', content: request }, { role: 'assistant', content: answer }])
+        slot.expiresAt = Date.now() + this.ttl
         this.idle = slot
         slot.timer = setTimeout(() => {
           if (this.idle === slot) {

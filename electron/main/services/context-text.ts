@@ -6,8 +6,8 @@ function contentReader(bytes: Buffer, encoding: BufferEncoding) {
 }
 
 /** Keep long text off the V8 heap. Lone surrogates at page boundaries must round-trip. */
-export function sealContextText(message: ChatMessage): ChatMessage {
-  if (message.content.length < 512) return message
+export function sealContextText(message: ChatMessage, allLengths = false): ChatMessage {
+  if (!message.content.length || (!allLengths && message.content.length < 512)) return message
   const encoding = /[\uD800-\uDFFF]/u.test(message.content) ? 'utf16le' : 'utf8'
   const size = Buffer.byteLength(message.content, encoding)
   const bytes = Buffer.allocUnsafeSlow(size)

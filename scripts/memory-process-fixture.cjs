@@ -52,6 +52,9 @@ async function main() {
   const controls = await workspaceRequest({ type: 'context-controls', id, dir })
   await workspaceRequest({ type: 'context-controls', id, dir, write: { ...controls, forgotten: [message.id] } })
   assert.equal((await rank()).result.prompt.text, '')
+  const forgotten = await workspaceRequest({ ...search, semantic: { digest: collected.candidates.digest, scores: [1] } })
+  assert.equal(forgotten.result.prompt.text, '')
+  assert.equal((await workspaceRequest(search)).candidates, undefined)
   console.log('PASS context utility restarted and recovered durable page')
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 }).finally(async () => {

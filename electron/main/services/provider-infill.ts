@@ -13,7 +13,7 @@ type InfillRequest = {
 }
 
 /** Use the already resolved connection. Do not send paths, tools, or conversation history. */
-export async function providerInfill(input: InfillRequest): Promise<string> {
+export async function providerInfill(input: InfillRequest): Promise<string | undefined> {
   const root = input.baseUrl.replace(/\/+$/, '')
   const url = input.ollama ? ollamaNativeHost(root) + '/api/generate'
     : root.replace(/\/v1$/, '') + '/v1/completions'
@@ -27,6 +27,10 @@ export async function providerInfill(input: InfillRequest): Promise<string> {
       ...(input.ollama ? { options: { ...sampling, num_predict: 96,
         ...(input.context ? { num_ctx: input.context } : {}) } } : { ...sampling, max_tokens: 96 }) })
   })
+  if ([404, 405, 501].includes(response.status)) {
+    await response.body?.cancel()
+    return undefined
+  }
   if (!response.ok) throw new Error('Completion failed (HTTP ' + response.status + ')')
   const reader = response.body?.getReader()
   if (!reader) throw new Error('Missing completion body')

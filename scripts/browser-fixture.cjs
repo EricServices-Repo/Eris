@@ -53,6 +53,10 @@ async function main() {
     } else await run('verify', { text: 'Sent Ada Green' })
   }
   await run('open', { url })
+  const waiting = run('wait', { ms: 40 })
+  preview.setUserControl(true)
+  preview.setUserControl(false)
+  await assert.rejects(waiting, /control changed/)
   preview.setUserControl(true)
   await assert.rejects(run('snapshot'), /taken over/)
   await preview.shareFrame()
