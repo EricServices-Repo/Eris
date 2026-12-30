@@ -2586,6 +2586,8 @@ async function* runAgentInternal(options: {
       try {
         for await (const evt of modelStreamWithAbort(streamThinkingText({
           ...options,
+          // Retry only the stalled step without a thinking budget. Never change the connection.
+          reasoning: reasoningOnlyReplies && !/gpt-oss/i.test(workerModel) ? 'off' : undefined,
           signal: modelDeadline.signal,
           model: workerModel,
           messages: workerMessages,

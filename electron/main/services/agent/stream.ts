@@ -42,6 +42,7 @@ export async function* streamThinkingText(options: {
   signal?: AbortSignal
   getSecret: (key: string) => string | null
   /** Stop generation as soon as a complete tool call is parsed (IDE agent turns). */
+  reasoning?: 'off'
   stopOnToolCall?: boolean
   /** OpenAI-compatible native tools (skipped for builtin GGUF). */
   tools?: OpenAIToolDef[]
@@ -99,6 +100,7 @@ export async function* streamThinkingText(options: {
     rethrowIfUserStop()
     for await (const item of interleaveReasoning((onReasoning) => streamModelChat({
       onReasoning,
+      reasoning: options.reasoning,
       onReasoningActivity: () => { sawReasoning = true },
       settings: options.settings,
       model: options.model,

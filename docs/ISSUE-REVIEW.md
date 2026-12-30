@@ -4,7 +4,7 @@ This review covers the 33 open issues in the GitHub snapshot for [PR #685](https
 
 Each entry distinguishes local evidence from outstanding acceptance work. Live observations and reproduction steps are in [Local qualification](LOCAL-QUALIFICATION.md).
 
-## Findings by issue
+## Original findings by issue
 
 | Issue | Request | Stage | Evidence and remaining work |
 | --- | --- | --- | --- |
@@ -76,3 +76,29 @@ Disabling mmap preserved 4,040 MiB of available system memory at a cost of 621 m
 ```powershell
 node scripts/measure-mmap.mjs --model "$env:APPDATA\eris\models\local\Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf" --gpu vulkan --repeats 3 --out checks/performance/observations/mmap-windows-vulkan.json
 ```
+
+## Task controls and recovery
+
+Choose **Answer** for a reply without tools, **Inspect (Ask)** for read-only investigation, **Edit** for workspace changes and verification, or **Run** for commands. Commands can change files. **Agent** keeps automatic task selection. A mode is a ceiling. The request, selected profile, approvals and project restrictions can narrow it further. Switching the execution model or retrying a turn keeps the original permission choice. Fixed uses the chosen model. Auto-local includes eligible models on this device and loopback servers. Auto-any can use connected providers subject to local-only settings.
+
+The desktop and Eris-Dev pass their request through the same turn resolver. Inline assignments compile against the parent ceiling. A missing file reference stops dispatch. The version 1 history plan keeps the request, permissions, bound message IDs, file targets and active requirements separate from optional excerpts. Intake, execution and recall share the source selection rules. A shortened excerpt cannot suppress retrieval of the complete source.
+
+For a partial multi-file edit, ask **Finish the remaining features** or **Continue the remaining files**. Eris checks the saved file identities and limits the new assignment to outstanding targets. File evidence establishes which artifacts changed. It cannot establish that an arbitrary behavior works. Recommendations without independent evidence stay partial or unattempted.
+
+The host flushes the ledger and journals the reply and task revision before saving the terminal task and transcript. On recovery, it checks the original user message and current task before reconciling the projections. It never repeats filesystem effects. A failed save is surfaced separately from applied edits. Request IDs and revisions prevent duplicate tool observations and stale terminal events on reconnect.
+
+A reasoning-only response triggers a bounded retry with thinking disabled for that step on compatible models. The override ends after usable output and leaves connection settings unchanged.
+
+### Local evidence
+
+On the 120-message fixture at a 2,048-token window, the original selector retained 0 of 5 required details. The focused projection kept all 5, about 0.028 per estimated history token. The 200-iteration comparison measured roughly 0.028 ms versus 0.023 ms per selection on this machine. Timing is observational.
+
+The 22 manually labeled prompts in `tests/task-meaning.test.ts` include 13 edit requests and 9 answer requests. The cold native and unavailable cases exercise the production skip paths. The warm case replays responses from the existing local Qwen2.5-Coder 7B Q4_K_M review/edit worker using the resolver prompt and JSON grammar.
+
+| Resolver path | Correct | Abstentions | False edits | Missed edits excluding abstentions |
+| --- | ---: | ---: | ---: | ---: |
+| Cold native | 9/22 | 13/22 | 0/9 | 0/13 |
+| Unavailable | 9/22 | 13/22 | 0/9 | 0/13 |
+| Warm after guards | 22/22 | 0/22 | 0/9 | 0/13 |
+
+One answer bypassed inference. Raw Qwen proposed edits on all 21 remaining prompts, including all 8 answer cases sent to it. These are small regression fixtures. They do not estimate general language accuracy. To reproduce, set `ERIS_RESOLVER_CAPTURE=1` for the task-meaning test and then the existing local worker script. Unset it and run the test again with `ERIS_RESOLVER_REPLAY=node_modules/eris-resolver-output.json`. The scripted reasoning-only case exercises the reported follow-up. The original macOS DeepSeek-R1 14B environment was unavailable.
