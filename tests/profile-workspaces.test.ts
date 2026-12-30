@@ -36,6 +36,80 @@ const chat: ChatThread = {
   messages: [{ id: 'msg-1', role: 'user', content: 'Continue this work', createdAt: 1 }]
 }
 describe('portable project profiles', () => {
+  it('excludes private projects and threads while preserving remote records', async () => {
+    const root = process.env.ERIS_TEST_APPDATA!
+    const active = { id: 'active', name: 'Active', createdAt: 1, lastOpenedAt: 1, path: root }
+    const privateProject = { ...active, id: 'private', name: 'Private', path: join(root, 'absent') }
+    setAppState({ workspaces: [active, privateProject] })
+    await saveChat(root, { ...chat, title: 'Private edit' })
+    await saveChat(root, { ...chat, id: 'public' })
+    const remote = {
+      id: 'active',
+      name: 'Active',
+      createdAt: 1,
+      lastOpenedAt: 1,
+      repositoryUrl: '',
+      chats: [chat]
+    }
+    const excluded = { ...remote, id: 'private' }
+    const result = await exportProfileWorkspaces([remote, excluded], [], {
+      excludedProjects: ['private'],
+      excludedChats: [chat.id]
+    })
+    expect(result.projects[1]).toEqual(excluded)
+    expect(result.projects[0].chats.map((c) => c.id)).toEqual(['public', chat.id])
+    expect(JSON.stringify(result)).not.toContain('Private edit')
+    expect(
+      (
+        await exportProfileWorkspaces([], [], {
+          excludedProjects: ['private'],
+          excludedChats: [chat.id]
+        })
+      ).projects
+    ).toHaveLength(1)
+  })
+  it('reuses unchanged local revisions only if the remote digest still agrees', async () => {
+    const root = process.env.ERIS_TEST_APPDATA!
+    setAppState({
+      workspaces: [{ id: 'active', name: 'Active', createdAt: 1, lastOpenedAt: 1, path: root }]
+    })
+    await saveChat(root, { ...chat, contextRevision: 5 })
+    const first = await exportProfileWorkspaces()
+    const second = await exportProfileWorkspaces(first.projects)
+    expect(second.projects[0].chats[0]).toBe(first.projects[0].chats[0])
+    second.projects[0].chats[0].title = 'Changed remotely'
+    const third = await exportProfileWorkspaces(second.projects)
+    expect(third.projects[0].chats[0].title).toBe(chat.title)
+    await saveChat(root, { ...chat, contextRevision: 6, title: 'New edit' })
+    expect((await exportProfileWorkspaces(third.projects)).projects[0].chats[0].title).toBe(
+      'New edit'
+    )
+  })
+  it('preserves the previous remote snapshot of a disconnected project during export', async () => {
+    const directory = process.env.ERIS_TEST_APPDATA!
+    const offline = {
+      id: 'offline',
+      name: 'Offline',
+      createdAt: 1,
+      lastOpenedAt: 1,
+      path: join(directory, 'unavailable')
+    }
+    const online = { ...offline, id: 'online', name: 'Online', path: directory }
+    setAppState({ workspaces: [offline, online] })
+    const deferred: string[] = []
+    const saved = {
+      id: offline.id,
+      name: offline.name,
+      createdAt: 1,
+      lastOpenedAt: 1,
+      repositoryUrl: '',
+      chats: [chat]
+    }
+    const exported = await exportProfileWorkspaces([saved], deferred)
+    expect(exported.projects).toHaveLength(2)
+    expect(exported.projects[0]).toEqual(saved)
+    expect(deferred).toHaveLength(1)
+  })
   beforeEach(() => {
     memory.clear()
     process.env.ERIS_TEST_APPDATA = mkdtempSync(join(tmpdir(), 'eris-profile-'))

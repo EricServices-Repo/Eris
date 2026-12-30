@@ -608,8 +608,9 @@ async function discardTree(id: string, timeoutMs: number): Promise<BackgroundJob
   if (job.worktreePath && job.branch && !sharesWorktree(job)) {
     try {
       await removeAgentWorktree(job.workspacePath, { path: job.worktreePath, branch: job.branch })
-    } catch {
-      // still mark discarded
+    } catch (error) {
+      upsert({ ...job, worktreeRetained: true, liveStatus: 'Cleanup pending: ' + String(error) })
+      throw error
     }
     // Children in that worktree went with it. One with its own keeps its work to review.
     for (const child of descendantsOf(id))
@@ -631,14 +632,24 @@ export function discardBackgroundJob(
   return work
 }
 
-export async function mergeBackgroundJob(id: string): Promise<BackgroundJob> {
+function integrationBlock(job:BackgroundJob):string | undefined {
+  if (job.status !== 'done') return 'Only finished jobs can be merged'
+  if (sharesWorktree(job)) return
+  if (descendantsOf(job.id).some((child) => active.has(child.id)))
+    return 'Agents under this job are still running. Wait for them, or stop them first.'
+  if (!job.destinationBranch || !job.baseSha || !job.branch || !job.worktreePath)
+    return 'This job has no integration baseline. Recreate the job before merging.'
+}
+
+export async function mergeBackgroundJob(
+  id: string,
+  review?: { source: string; destination: string }
+): Promise<BackgroundJob> {
   const job = jobs.get(id)
   if (!job) throw new Error('Job not found')
-  if (job.status !== 'done') throw new Error('Only finished jobs can be merged')
-  const shared = sharesWorktree(job)
-  if (!shared && descendantsOf(id).some((child) => active.has(child.id)))
-    throw new Error('Agents under this job are still running. Wait for them, or stop them first.')
-  if (shared) {
+  const blocked=integrationBlock(job)
+  if(blocked) throw new Error(blocked)
+  if (sharesWorktree(job)) {
     return upsert({
       ...job,
       status: 'merged',
@@ -647,74 +658,108 @@ export async function mergeBackgroundJob(id: string): Promise<BackgroundJob> {
       actionLog: [...job.actionLog, 'Marked merged — edits already on parent worktree'].slice(-80)
     })
   }
-  if (!job.destinationBranch || !job.baseSha)
+  if (!job.destinationBranch || !job.baseSha || !job.branch || !job.worktreePath)
     throw new Error('This job has no integration baseline. Recreate the job before merging.')
   const release = await acquireProjectWrite(job.workspacePath)
-  let merged
   try {
-    merged = await mergeAgentBranch(job.workspacePath, job.branch, {
+    if (review) {
+      const current = await diffWorktree(job.workspacePath, job.branch, job.worktreePath)
+      if (
+        !current.review ||
+        current.review.source !== review.source ||
+        current.review.destination !== review.destination
+      )
+        throw new Error('Job or destination changed. Refresh the diff before merging.')
+    }
+    const merged = await mergeAgentBranch(job.workspacePath, job.branch, {
       branch: job.destinationBranch,
-      baseSha: job.baseSha
+      baseSha: review?.destination ?? job.baseSha,
+      sourceSha: review?.source,
+      tree: job.worktreePath
+    })
+    if (!merged.ok) throw new Error(merged.error || 'Merge failed')
+    const integration = {
+      state: 'integrated' as const,
+      commit: merged.commit,
+      at: new Date().toISOString()
+    }
+    const priorOutcome = job.outcome
+    const paths = priorOutcome?.receipt.effects.map((effect) => effect.path) ?? []
+    const integratedEvidence = paths.length
+      ? await captureReceiptEvidence(job.workspacePath, paths)
+      : undefined
+    const matchesChild =
+      priorOutcome?.dependencies?.complete &&
+      integratedEvidence?.complete &&
+      paths.every(
+        (path) =>
+          priorOutcome.dependencies!.files.find((file) => file.path === path)?.digest ===
+          integratedEvidence.files.find((file) => file.path === path)?.digest
+      )
+    let cleanupError = ''
+    if (paths.length && !matchesChild) {
+      const warning =
+        'Merged commit could not be verified against the recorded changes. Inspect the retained worktree.'
+      upsert({
+        ...job,
+        worktreeRetained: true,
+        liveStatus: warning,
+        actionLog: [...job.actionLog, warning]
+      })
+      throw new Error(warning)
+    } else {
+      try {
+        await removeAgentWorktree(job.workspacePath, { path: job.worktreePath, branch: job.branch })
+      } catch (error) {
+        cleanupError = String(error)
+      }
+    }
+    const integratedReceipt = priorOutcome
+      ? {
+          ...priorOutcome.receipt,
+          status: 'merged' as const,
+          integration: 'integrated' as const,
+          observed: Boolean(matchesChild),
+          verification:
+            priorOutcome.receipt.verification === 'passed'
+              ? ('stale' as const)
+              : priorOutcome.receipt.verification,
+          unresolved: ['Re-run verification in the integrated workspace.']
+        }
+      : undefined
+    if (integratedReceipt) integratedReceipt.resultRevision = outcomeDigest(integratedReceipt)
+    return upsert({
+      ...job,
+      outcome: integratedReceipt
+        ? {
+            receipt: integratedReceipt,
+            dependencies: matchesChild ? integratedEvidence : undefined
+          }
+        : priorOutcome,
+      status: 'merged',
+      integration,
+      worktreeRetained: Boolean(cleanupError),
+      liveStatus: cleanupError ? 'Merged · cleanup pending: ' + cleanupError : 'Merged',
+      actionLog: [...job.actionLog, 'Merged into current branch']
     })
   } finally {
     release()
   }
-  if (!merged.ok) throw new Error(merged.error || 'Merge failed')
-  try {
-    await removeAgentWorktree(job.workspacePath, { path: job.worktreePath, branch: job.branch })
-  } catch {
-    // branch is already merged
-  }
-  const integration = {
-    state: 'integrated' as const,
-    commit: merged.commit,
-    at: new Date().toISOString()
-  }
-  const priorOutcome = job.outcome
-  const paths = priorOutcome?.receipt.effects.map((effect) => effect.path) ?? []
-  const integratedEvidence = paths.length
-    ? await captureReceiptEvidence(job.workspacePath, paths)
-    : undefined
-  const matchesChild =
-    priorOutcome?.dependencies?.complete &&
-    integratedEvidence?.complete &&
-    paths.every(
-      (path) =>
-        priorOutcome.dependencies!.files.find((file) => file.path === path)?.digest ===
-        integratedEvidence.files.find((file) => file.path === path)?.digest
-    )
-  const integratedReceipt = priorOutcome
-    ? {
-        ...priorOutcome.receipt,
-        status: 'merged' as const,
-        integration: 'integrated' as const,
-        observed: Boolean(matchesChild),
-        verification:
-          priorOutcome.receipt.verification === 'passed'
-            ? ('stale' as const)
-            : priorOutcome.receipt.verification,
-        unresolved: ['Re-run verification in the integrated workspace.']
-      }
-    : undefined
-  if (integratedReceipt) integratedReceipt.resultRevision = outcomeDigest(integratedReceipt)
-  return upsert({
-    ...job,
-    outcome: integratedReceipt
-      ? { receipt: integratedReceipt, dependencies: matchesChild ? integratedEvidence : undefined }
-      : priorOutcome,
-    status: 'merged',
-    integration,
-    liveStatus: 'Merged',
-    actionLog: [...job.actionLog, 'Merged into current branch']
-  })
 }
 
 export async function backgroundJobDiff(
   id: string
-): Promise<{ ok: boolean; diff: string; error?: string }> {
+): Promise<{
+  ok: boolean
+  diff: string
+  error?: string
+  review?: { source: string; destination: string }
+}> {
   const job = jobs.get(id)
   if (!job?.branch) return { ok: false, diff: '', error: 'Job has no branch' }
-  return diffWorktree(job.workspacePath, job.branch)
+  const result=await diffWorktree(job.workspacePath, job.branch, job.worktreePath)
+  const blocked=integrationBlock(jobs.get(id)??job)
+  return blocked?{...result,review:undefined,diff:blocked+'\n'+result.diff}:result
 }
 
 export async function bringJobIntoChat(
@@ -982,6 +1027,7 @@ async function runOne(job: BackgroundJob, settings: AppSettings): Promise<void> 
       patch(job.id, (j) => ({
         ...j,
         worktreePath: tree.path,
+        dependenciesMode: tree.dependenciesMode,
         branch: tree.branch,
         destinationBranch: tree.destinationBranch,
         baseSha: tree.baseSha,
@@ -1129,14 +1175,27 @@ async function runOne(job: BackgroundJob, settings: AppSettings): Promise<void> 
       approveCommand: async (kind, command) => {
         const resolved = getResolvedSettings(job.workspacePath)
         const allowed = workspaceAllowedCommands(job.workspacePath)
-        if (!commandNeedsApproval(resolved, kind, command, allowed, job.workspacePath)) return true
+        const sharedInstall =
+          getBackgroundJob(job.id)?.dependenciesMode === 'linked' &&
+          /\b(?:npm|pnpm|yarn|bun)\s+(?:i|ci|install|add|uninstall|remove|update|upgrade|rebuild)\b/.test(
+            command
+          )
+        if (
+          !sharedInstall &&
+          !commandNeedsApproval(resolved, kind, command, allowed, job.workspacePath)
+        )
+          return true
         if (!sender || sender.isDestroyed()) return false
         patch(job.id, (j) => ({
           ...j,
           waitReason: 'approval',
           liveStatus: `Waiting for approval: ${command.slice(0, 80)}`
         }))
-        const decision = await requestCommandApproval(sender, job.id, kind, command, ac.signal)
+        const decision = await requestCommandApproval(sender, job.id, kind, command, ac.signal, {
+          root: treePath,
+          policy: sharedInstall ? 'shared dependencies' : resolved.agent.commandApproval,
+          canAlwaysAllow: !sharedInstall && resolved.agent.commandApproval !== 'strict'
+        })
         if (decision === 'always') {
           addWorkspaceAllowedCommand(job.workspacePath, normalizeCommand(command))
         }

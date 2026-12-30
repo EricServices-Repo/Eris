@@ -47,6 +47,7 @@ export interface EricServicesStatus {
 
 /** Extended profile payload (settings + skills). Website may store as opaque JSON. */
 export interface ErisProfileBundle {
+  deletedChats?: import('./profile-deletions').DeletedVersion[]
   version: 1 | 2
   settings: SettingsPatch
   userSkills: SyncableSkill[]
@@ -340,9 +341,18 @@ export function mergePulledUserSettings(remote: SettingsPatch, local: AppSetting
 }
 
 /** Full profile envelope for push (settings + user skills). */
-export async function buildProfileBundle(settings: AppSettings): Promise<ErisProfileBundle> {
+export async function buildProfileBundle(
+  settings: AppSettings,
+  previous?: ErisProfileBundle | null,
+  deferred?: string[]
+): Promise<ErisProfileBundle> {
   const { exportProfileWorkspaces } = await import('./profile-workspaces')
-  const workspaces = await exportProfileWorkspaces()
+  const workspaces = await exportProfileWorkspaces(
+    previous?.projects ?? [],
+    deferred,
+    settings.ericServices,
+    previous?.chats
+  )
   return {
     version: 2,
     ...workspaces,
@@ -376,6 +386,7 @@ function parseBundleFromData(data: Record<string, unknown>): ErisProfileBundle |
     const b = raw as Partial<ErisProfileBundle>
     return {
       version: b.version === 2 ? 2 : 1,
+      deletedChats: b.deletedChats,
       projects: Array.isArray(b.projects) ? b.projects : undefined,
       chats: Array.isArray(b.chats) ? b.chats : undefined,
       settings: (b.settings as SettingsPatch) || (data.settings as SettingsPatch) || {},
@@ -579,10 +590,33 @@ export async function ericServicesPushSettings(
       userSkills: []
     }
   }
+  const encoded = JSON.stringify(payload)
+  const bytes = Buffer.byteLength(encoded)
+  if (bytes > 12000000) {
+    const parts = [
+      ...(bundle?.projects ?? []).map((project) => ({
+        name: project.name,
+        bytes: Buffer.byteLength(JSON.stringify(project))
+      })),
+      {
+        name: 'Chats outside projects',
+        bytes: Buffer.byteLength(JSON.stringify(bundle?.chats ?? []))
+      },
+      {
+        name: 'Settings and user skills',
+        bytes: Buffer.byteLength(JSON.stringify([settings, settings, bundle?.userSkills]))
+      }
+    ]
+    const largest = parts.sort((a, b) => b.bytes - a.bytes)[0]
+    return {
+      ok: false,
+      error: `Profile is ${bytes} bytes. The limit is 12,000,000 bytes. The largest section is ${largest.name} (${largest.bytes} bytes). Reduce the synced history before retrying.`
+    }
+  }
   const result = await erisFetch(apiBase, '/settings.php', {
     method: 'PUT',
     token,
-    body: JSON.stringify(payload)
+    body: encoded
   })
   if (!result.ok) {
     return {

@@ -19,34 +19,51 @@ type Slot = {
   timer?: ReturnType<typeof setTimeout>
 }
 
-/** Retain at most one idle native sequence. No state files or transcript copies. */
+/** Each idle slot belongs to exactly one conversation. Capacity follows the native allocation. */
 export class RetainedSequence {
-  private idle?: Slot
+  private idle = new Map<string, Slot>()
   private inFlight = new Set<Slot>()
   constructor(private ttl = 60000) {}
 
   invalidate(namespace?: string) {
-    const idle = this.idle
-    if (idle && (!namespace || idle.namespace === namespace)) {
-      this.idle = undefined
-      clearTimeout(idle.timer)
-      idle.release(idle.key)
+    for (const [name, slot] of this.idle) {
+      if (namespace && namespace !== name) continue
+      this.idle.delete(name)
+      clearTimeout(slot.timer)
+      slot.release(slot.key)
     }
     // Never dispose a sequence while its generator is using it.
     for (const slot of this.inFlight)
       if (!namespace || slot.namespace === namespace) this.inFlight.delete(slot)
   }
 
-  begin(namespace: string, identity: string, history: readonly Message[], release: Slot['release']) {
-    const idle = this.idle
-    const reuse = idle && (idle.expiresAt ?? 0) > Date.now() && idle.namespace === namespace && idle.identity === identity &&
+  begin(
+    namespace: string,
+    identity: string,
+    history: readonly Message[],
+    release: Slot['release'],
+    capacity = 1
+  ) {
+    const limit = capacity === 2 ? 2 : 1
+    const idle = this.idle.get(namespace)
+    const reuse =
+      idle &&
+      (idle.expiresAt ?? 0) > Date.now() &&
+      idle.namespace === namespace &&
+      idle.identity === identity &&
       idle.expected === digest(history)
     if (idle) {
       clearTimeout(idle.timer)
-      this.idle = undefined
+      this.idle.delete(namespace)
       if (!reuse) idle.release(idle.key)
     }
-    const slot: Slot = { namespace, identity, release, key: reuse ? idle.key : 'thread:' + randomUUID() }
+    while (this.idle.size >= limit) this.invalidate(this.idle.keys().next().value!)
+    const slot: Slot = {
+      namespace,
+      identity,
+      release,
+      key: reuse ? idle.key : 'thread:' + randomUUID()
+    }
     // Freeze the admitted prefix before a caller can trim or mutate its transcript.
     const prefix = digest(history)
     for (const pending of this.inFlight)
@@ -63,16 +80,18 @@ export class RetainedSequence {
           release(slot.key)
           return
         }
-        if (this.idle) {
-          clearTimeout(this.idle.timer)
-          this.idle.release(this.idle.key)
-        }
-        slot.expected = digest([...history, { role: 'user', content: request }, { role: 'assistant', content: answer }])
+        this.invalidate(namespace)
+        while (this.idle.size >= limit) this.invalidate(this.idle.keys().next().value!)
+        slot.expected = digest([
+          ...history,
+          { role: 'user', content: request },
+          { role: 'assistant', content: answer }
+        ])
         slot.expiresAt = Date.now() + this.ttl
-        this.idle = slot
+        this.idle.set(namespace, slot)
         slot.timer = setTimeout(() => {
-          if (this.idle === slot) {
-            this.idle = undefined
+          if (this.idle.get(namespace) === slot) {
+            this.idle.delete(namespace)
             release(slot.key)
           }
         }, this.ttl)

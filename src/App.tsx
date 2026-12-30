@@ -301,6 +301,7 @@ export default function App() {
     removeWorkspace,
     openFile,
     resolveWorkspacePath,
+    prepareClose,
     saveActive
   } = useWorkspace({
     setSettings,
@@ -819,6 +820,13 @@ export default function App() {
     <div className="app-shell">
       <SetupWizard
         open={showSetupWizard}
+        settings={settings}
+        onStrict={async () => {
+          const updated = await window.ide.setSettings('user', { agent: { commandApproval: 'strict' } })
+          setSettings(updated)
+          if (updated.agent.commandApproval !== 'strict')
+            throw new Error('Workspace settings override this choice. Review the effective policy under General.')
+        }}
         hasWorkspace={Boolean(workspacePath)}
         hasReadyModel={models.some((model) => model.ready)}
         onCreateWorkspace={() => setWorkspaceModal('create')}
@@ -962,19 +970,23 @@ export default function App() {
             }}
             onDeleteThread={(id) => {
               const wasActive = activeThread?.id === id
-              void window.ide.deleteChat(id).then(async () => {
-                const list = await window.ide.listChats()
-                setThreads(list)
-                if (wasActive) {
-                  await selectThread(list[0]?.id ?? null)
-                  setChatError(null)
-                  setThinkingBuffer('')
-                  setAnswerBuffer('')
-                } else {
-                  if (!activeThread || !list.some((thread) => thread.id === activeThread.id))
+              void window.ide
+                .deleteChat(id)
+                .then(async (deleted) => {
+                  if (!deleted) return
+                  const list = await window.ide.listChats()
+                  setThreads(list)
+                  if (wasActive) {
                     await selectThread(list[0]?.id ?? null)
-                }
-              })
+                    setChatError(null)
+                    setThinkingBuffer('')
+                    setAnswerBuffer('')
+                  } else {
+                    if (!activeThread || !list.some((thread) => thread.id === activeThread.id))
+                      await selectThread(list[0]?.id ?? null)
+                  }
+                })
+                .catch((error) => setChatError(String(error)))
             }}
           />
           <div className="agent-center-wrap">
@@ -1018,8 +1030,10 @@ export default function App() {
                   activeSkills={activeSkills}
                   chatMode={chatMode}
                   executionSettings={settings}
-                  specialist={agents.find(agent => agent.id === selectedAgentId) ??
-                    CHAT_AGENT_CONTRACTS.find(agent => agent.id === selectedAgentId)}
+                  specialist={
+                    agents.find((agent) => agent.id === selectedAgentId) ??
+                    CHAT_AGENT_CONTRACTS.find((agent) => agent.id === selectedAgentId)
+                  }
                   onChatModeChange={setChatMode}
                   models={models}
                   selectedModel={selectedModel}
@@ -1083,7 +1097,9 @@ export default function App() {
                   }}
                   onOpenModelsSettings={() => openSettings('models')}
                   onOpenProviders={() => openSettings('providers')}
-                  onModelsChanged={() => refreshSettings().then((resolved) => refreshModels(resolved))}
+                  onModelsChanged={() =>
+                    refreshSettings().then((resolved) => refreshModels(resolved))
+                  }
                   onOpenSkillsSettings={() => {
                     void refreshSkills()
                     openSettings('skills')
@@ -1358,13 +1374,21 @@ export default function App() {
                       })()
                     }}
                     onSelect={(path) => void openFile(path)}
-                    onClose={(path) => {
+                    onClose={async (path) => {
+                      if (!(await prepareClose(path))) return
                       setTabs((prev) => {
                         const next = prev.filter((t) => t.path !== path)
                         if (activeFile === path) setActiveFile(next[next.length - 1]?.path ?? null)
                         return next
                       })
                     }}
+                    onPublished={(path, content) =>
+                      setTabs((previous) =>
+                        previous.map((tab) =>
+                          tab.path === path && !tab.dirty ? { ...tab, content } : tab
+                        )
+                      )
+                    }
                     onChange={(path, content) => {
                       const tab = tabsRef.current.find((tab) => tab.path === path)
                       if (!tab) return

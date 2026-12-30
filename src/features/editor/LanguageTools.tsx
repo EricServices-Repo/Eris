@@ -104,7 +104,7 @@ export function LanguageTools({
         </button>
         <span className="subtitle">
           {cap?.ready
-            ? `${cap.adapter} · previewed single-document edits`
+            ? `${cap.adapter} · previewed project edits`
             : (cap?.reason ?? 'Negotiating language capabilities…')}
         </span>
         <button
@@ -154,13 +154,17 @@ export function LanguageTools({
             <p>{item.reason}</p>
           ) : (
             <>
-              <p>
-                Current file only. Save dirty changes first. Applying publishes through the
-                conflict-safe file journal.
-              </p>
-              <pre
-                style={{ maxHeight: 240, overflow: 'auto' }}
-              >{`--- Before\n${item.before}\n+++ After\n${item.after}`}</pre>
+              <p>Review all files. Applying creates a recovery checkpoint.</p>
+              {(
+                item.files ?? [{ path: item.path ?? path, before: item.before, after: item.after }]
+              ).map((file) => (
+                <details open key={file.path}>
+                  <summary>{file.path}</summary>
+                  <pre style={{ maxHeight: 240, overflow: 'auto' }}>
+                    {'--- Before\n' + file.before + '\n+++ After\n' + file.after}
+                  </pre>
+                </details>
+              ))}
               <button
                 type="button"
                 className="btn"

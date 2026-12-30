@@ -227,8 +227,8 @@ function trimBody(body: string): string {
 export function buildBugReportPreview(input: BugReportInput): BugReportPreview {
   const title = input.title.trim() || 'Bug report'
   const description = input.description.trim() || '_No description provided._'
-  const includeLogs = input.includeLogs !== false
-  const includeDiagnostics = input.includeDiagnostics !== false
+  const includeLogs = input.includeLogs === true
+  const includeDiagnostics = input.includeDiagnostics === true
   const diagnostics = collectBugDiagnostics()
 
   let logContent = ''
@@ -405,8 +405,10 @@ function erisIssue(url: string | undefined): { htmlUrl: string; number: number }
   }
 }
 
-export async function submitBugReport(input: BugReportInput): Promise<BugReportResult> {
-  const preview = buildBugReportPreview(input)
+export async function submitBugReport(
+  input: BugReportInput,
+  preview = buildBugReportPreview(input)
+): Promise<BugReportResult> {
   const relay = await submitViaEricServices(preview)
   if (!relay)
     return {

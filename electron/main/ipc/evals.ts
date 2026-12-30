@@ -60,7 +60,10 @@ export function registerEvalsIpc(): void {
   })
   ipcMain.handle(
     'evals:run',
-    async (event, payload: { taskIds: string[]; models: string[]; repeats?: number }) => {
+    async (
+      event,
+      payload: { taskIds: string[]; models: string[]; repeats?: number; resume?: boolean }
+    ) => {
       if (isDebugRunActive()) throw new Error('Stop the diagnostics run before starting evals')
       const settings = getResolvedSettings(appState.currentWorkspace)
       return runEvalSuite(
@@ -69,6 +72,7 @@ export function registerEvalsIpc(): void {
         {
           taskIds: payload.taskIds || [],
           models: payload.models || [],
+          resume: payload.resume === true,
           repeats: payload.repeats ?? 1
         },
         getSecret,

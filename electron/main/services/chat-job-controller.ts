@@ -420,9 +420,32 @@ export function listChatActivity(workspacePath: string | null) {
     .filter((job) => job.workspacePath === workspacePath)
     .sort((a, b) => Number(active(b)) - Number(active(a)) || b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 50)
-    .map(({ id, threadId, goal, status, statusText, updatedAt }) => ({
-      id, threadId, goal: goal.slice(0, 240), status, statusText: statusText?.slice(0, 240) ?? null, updatedAt
-    }))
+    .map(
+      ({
+        id,
+        threadId,
+        goal,
+        status,
+        statusText,
+        updatedAt,
+        model,
+        startedAt,
+        workspacePath,
+        timeline
+      }) => ({
+        model,
+        startedAt,
+        workspacePath,
+        blocker: timeline?.current.blockedBy,
+        queue: timeline?.current.queuePosition,
+        id,
+        threadId,
+        goal: goal.slice(0, 240),
+        status,
+        statusText: statusText?.slice(0, 240) ?? null,
+        updatedAt
+      })
+    )
 }
 export function getLatestChatJob(
   workspacePath?: string | null,

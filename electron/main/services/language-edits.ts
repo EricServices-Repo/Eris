@@ -2,7 +2,10 @@ import { relative, isAbsolute } from 'path'
 import { lspDidChange } from './language-servers'
 import { randomUUID } from 'crypto'
 import { openSync, readSync, closeSync, statSync } from 'fs'
-import { pathToFileURL } from 'url'
+import { createCheckpoint, recordWriteOp, restoreCheckpoint } from './checkpoints'
+import { evidenceEpoch } from './context-evidence-epochs'
+import { decodeText, readTextFile } from './files'
+import { fileURLToPath, pathToFileURL } from 'url'
 import { z } from 'zod'
 import {
   prepareMutationPlan,
@@ -85,7 +88,68 @@ export function singleDocumentEdits(raw: unknown, path: string, version: number)
   }
   throw new Error('Only previewed current-document text edits are supported')
 }
+type Change = { path: string; before: string; after: string; plan: MutationPlan }
+
+function languageChanges(root: string, primary: Change, raw: unknown, version: number): Change[] {
+  const edit = z
+    .object({
+      changes: z.record(z.string(), z.unknown()).optional(),
+      documentChanges: z
+        .array(
+          z
+            .object({
+              textDocument: z
+                .object({ uri: z.string(), version: z.number().int().nullable() })
+                .strict(),
+              edits: editsSchema
+            })
+            .strict()
+        )
+        .optional()
+    })
+    .strict()
+    .parse(raw)
+  if (Boolean(edit.documentChanges) === Boolean(edit.changes))
+    throw new Error('Ambiguous workspace edit')
+  const entries =
+    edit.documentChanges ??
+    Object.entries(edit.changes!).map(([uri, edits]) => ({
+      textDocument: { uri, version: null },
+      edits
+    }))
+  if (!entries.length || entries.length > 32) throw new Error('Select between 1 and 32 files')
+  const seen = new Set<string>()
+  let remaining = 4_000_000
+  const changes = entries.map(({ textDocument, edits }) => {
+    const uri = new URL(textDocument.uri)
+    if (uri.protocol !== 'file:' || uri.host || uri.search || uri.hash)
+      throw new Error('Only local files can be edited')
+    const path = checkedMutationPath(root, relative(root, fileURLToPath(uri)))
+    const key = process.platform === 'win32' ? path.toLowerCase() : path
+    if (seen.has(key)) throw new Error('Repeated edit target')
+    seen.add(key)
+    if (
+      textDocument.version !== null &&
+      (path !== primary.path || textDocument.version !== version)
+    )
+      throw new Error('Cannot validate adapter document version')
+    if (statSync(path).size > 2000000 || evidenceEpoch(root, [path]).dirty)
+      throw new Error('Save dirty targets before previewing files under 2 MB')
+    const plan = path === primary.path ? primary.plan : prepareMutationPlan(root, [path])
+    const before = path === primary.path ? primary.before : readTextFile(path).content
+    assertIdentity(root, path, plan.expected[path])
+    const after = applyLanguageTextEdits(before, edits)
+    remaining -= 2 * (before.length + after.length)
+    if (remaining < 0) throw new Error('Language edit preview exceeds 4 MB')
+    return { path, before, after, plan }
+  })
+  if (!changes.some((change) => change.path === primary.path))
+    throw new Error('Edit must include the active document')
+  return changes
+}
+
 type Preview = {
+  changes: Change[]
   id: string
   root: string
   owner: number
@@ -100,7 +164,10 @@ const previews = new Map<string, Preview>()
 function prune(reserve = 0) {
   for (const [id, p] of previews) if (p.expires < Date.now()) previews.delete(id)
   const bytes = () =>
-    [...previews.values()].reduce((sum, p) => sum + 2 * (p.before.length + p.after.length), 0)
+    [...previews.values()].reduce(
+      (sum, p) => sum + p.changes.reduce((n, c) => n + 2 * (c.before.length + c.after.length), 0),
+      0
+    )
   while (previews.size && (previews.size >= 32 || bytes() + reserve > 16000000))
     previews.delete(previews.keys().next().value!)
 }
@@ -135,7 +202,7 @@ export async function previewLanguageEdit(
     closeSync(fd)
   }
   if (count > 2000000) throw new Error('Language edit source exceeds 2 MB')
-  const before = bytes.subarray(0, count).toString('utf8')
+  const before = decodeText(bytes.subarray(0, count))
   assertIdentity(root, path, plan.expected[path])
   if (before.length > 2000000 || before !== input.text)
     throw new Error('Save or resolve dirty document changes before requesting a language edit')
@@ -163,17 +230,19 @@ export async function previewLanguageEdit(
         throw new Error(
           'Adapter commands/disabled actions cannot execute through the text-edit capability'
         )
-      const edits =
+      const changes =
         input.kind === 'formatting'
-          ? candidate.edit
-          : singleDocumentEdits(candidate.edit, path, version)
-      const after = applyLanguageTextEdits(before, edits)
-      if (after === before) return { title, reason: 'No text changes' }
-      const size = 2 * (before.length + after.length)
+          ? [{ path, before, after: applyLanguageTextEdits(before, candidate.edit), plan }]
+          : languageChanges(root, { path, before, after: before, plan }, candidate.edit, version)
+      const after = changes.find((change) => change.path === path)!.after
+      if (changes.every((change) => change.before === change.after))
+        return { title, reason: 'No text changes' }
+      const size = changes.reduce((n, c) => n + 2 * (c.before.length + c.after.length), 0)
       if (size > 4000000) throw new Error('Language edit preview exceeds 4 MB')
       prune(size)
       const id = randomUUID()
       previews.set(id, {
+        changes,
         id,
         root: realpathAllowMissing(root),
         owner,
@@ -184,7 +253,14 @@ export async function previewLanguageEdit(
         expires: Date.now() + 120000,
         title
       })
-      return { id, title, path, before, after }
+      return {
+        id,
+        title,
+        path,
+        before,
+        after,
+        files: changes.map(({ path, before, after }) => ({ path, before, after }))
+      }
     } catch (error) {
       return { title, reason: error instanceof Error ? error.message : 'Unsupported language edit' }
     }
@@ -209,10 +285,31 @@ export async function applyLanguageEdit(
   const release = await acquireProjectWrite(root)
   try {
     if (!current()) throw new Error('Workspace changed while waiting to apply edit')
-    publishWorkspaceText(root, item.path, item.after, item.plan)
-    notifyWorkspaceFilesChanged(root, [relative(realpathAllowMissing(root), item.path)])
-    invalidateWorkspaceSearchCache(root)
-    return { path: item.path, content: item.after }
+    if (item.expires < Date.now()) throw new Error('Preview expired')
+    for (const change of item.changes) {
+      if (evidenceEpoch(root, [change.path]).dirty)
+        throw new Error('Unsaved changes in ' + change.path)
+      prepareMutationPlan(root, [change.path], change.plan)
+    }
+    const checkpoint = createCheckpoint(root)
+    try {
+      for (const change of item.changes) {
+        if (change.before === change.after) continue
+        publishWorkspaceText(root, change.path, change.after, change.plan)
+        if (!recordWriteOp(root, checkpoint.id, change.path, change.before, change.after))
+          throw new Error('Checkpoint unavailable')
+      }
+    } catch (error) {
+      restoreCheckpoint(root, checkpoint.id)
+      throw error
+    } finally {
+      notifyWorkspaceFilesChanged(
+        root,
+        item.changes.map((c) => relative(realpathAllowMissing(root), c.path))
+      )
+      invalidateWorkspaceSearchCache(root)
+    }
+    return { path: item.path, content: item.after, checkpointId: checkpoint.id }
   } finally {
     release()
   }

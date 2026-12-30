@@ -154,12 +154,14 @@ export interface EvalScore {
 }
 
 export interface EvalScoreboard {
+  batch?:{planned:number;started:number;next:number;counts:{passed:number;failed:number;invalid:number;cancelled:number}}
   scores: EvalScore[]
   recent: EvalResult[]
   totalRuns: number
 }
 
 export interface EvalRunRequest {
+  resume?: boolean
   taskIds: string[]
   models: string[]
   repeats: number
@@ -170,7 +172,15 @@ export type EvalProgressEvent =
   | { type: 'task-start'; batchId: string; index: number; taskId: string; model: string }
   | { type: 'task-status'; batchId: string; taskId: string; model: string; text: string }
   | { type: 'result'; batchId: string; index: number; result: EvalResult }
-  | { type: 'done'; batchId: string; passed: number; total: number; cancelled: boolean }
+  | {
+      type: 'done'
+      completed?: number
+      invalid?: number
+      batchId: string
+      passed: number
+      total: number
+      cancelled: boolean
+    }
 
 export interface CorpusDebugRunRequest {
   model: string

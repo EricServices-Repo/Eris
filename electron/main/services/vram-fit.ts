@@ -376,7 +376,7 @@ function estimatedKvBytes(model: any, context: any): number | undefined {
       modelGpuLayers: model.gpuLayers,
       flashAttention: true
     })
-    return gpuVram + cpuRam
+    return (gpuVram + cpuRam) * (context.totalSequences ?? 1)
   } catch {
     return undefined
   }
@@ -389,6 +389,7 @@ export function allocationFacts(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   context: any
 ): {
+  sequences?: number
   contextSize?: number
   trainContextSize?: number
   gpuLayers?: number
@@ -396,12 +397,39 @@ export function allocationFacts(
   kvBytes?: number
 } {
   return {
+    ...(context?.totalSequences ? { sequences: context.totalSequences } : {}),
     contextSize: context?.contextSize,
     trainContextSize: model?.trainContextSize,
     gpuLayers: model?.gpuLayers,
     totalLayers: model?.fileInsights?.totalLayers,
     kvBytes: estimatedKvBytes(model, context)
   }
+}
+
+// A second idle conversation must never force a smaller primary context or CPU spill.
+// Reserve more than both estimated caches and keep the existing OS margin.
+export async function createChatContext<T>(
+  create: (opts: ReturnType<typeof contextCreateOptions>) => Promise<T>,
+  options: ReturnType<typeof contextCreateOptions>,
+  model: unknown,
+  available: () => Promise<{ total: number; used: number }>,
+  enabled: boolean
+) {
+  if (enabled) {
+    const max = options.contextSize.max
+    const bytes = estimatedKvBytes(model, { contextSize: max })
+    if (bytes && bytes > 0) {
+      const memory = await available().catch(() => null)
+      if (memory && memory.total - memory.used > OS_RESERVE_BYTES + 3 * bytes) {
+        try {
+          return await create({ ...options, sequences: 2, contextSize: { min: max, max } })
+        } catch (error) {
+          if (!isMemoryError(error)) throw error
+        }
+      }
+    }
+  }
+  return create(options)
 }
 
 export function contextCreateOptions(

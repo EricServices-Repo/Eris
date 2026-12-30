@@ -1,0 +1,14 @@
+{
+  "agent.maxConcurrentTasks": "Run 1–8 independent tasks. Set the limit to 1 to queue all chats. Conflicting writes stay ordered.",
+  "backgroundAgents.maxParallel": "Limit simultaneous background jobs separately from interactive tasks.",
+  "backgroundAgents.linkNodeModules": "Share dependencies only for compatible worktrees. Changes to linked installations can affect the original checkout.",
+  "agent.commandApproval": "Strict asks every time. Ask exempts recognized inspections and remembered commands. Auto skips prompts for commands, pushes and MCP calls.",
+  "agent.autoKeepDiffs": "Agent edits can reach disk before review. Turn this on to accept them automatically.",
+  "agent.includeOpenFiles": "Include open editor files in model context when applicable.",
+  "agent.retainLocalSequence": "Retain one local model sequence for up to 60 seconds between compatible answers.",
+  "agent.retainSecondSequence": "Retaining a second history requires local sequence retention, a model reload and spare memory.",
+  "ericServices.syncEnabled": "Automatic profile uploads can include chats, saved thinking text, skills, settings, project names and repository links, even with local inference.",
+  "intelligence.cpuSemanticSearch": "Use a local CPU model to rerank code results.",
+  "intelligence.cacheCodeVectors": "Allow background warming of local code vectors.",
+  "general.telemetry.agentOutcomes": "Allow agent outcome telemetry."
+}

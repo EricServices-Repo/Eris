@@ -1,6 +1,7 @@
 import type { ProjectCheckEvidence } from '../../../src/shared/task-contract'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { dirname, join, relative, resolve, isAbsolute, sep } from 'path'
+import { isPathInside } from './workspace-boundary'
 import { runWorkspaceCommand } from './shell-run'
 import { activeDiagnosticsScope } from './model-transport'
 
@@ -17,6 +18,7 @@ export type VerifyResult = {
   skipped?: boolean
   /** Set whenever `skipped` is true. */
   skipReason?: VerifySkipReason
+  checks?: ProjectCheckEvidence[]
   check?: ProjectCheckEvidence
 }
 
@@ -74,12 +76,19 @@ function looksLikeNoTestsFound(output: string): boolean {
 }
 
 function verifyCommandKind(command: string): ProjectCheckEvidence['kind'] {
+  if (/^(?:go test|cargo test|python3? -m pytest|(?:pnpm|yarn) run test)\b/.test(command))
+    return 'test'
   if (/\b(?:react-scripts test|npm (?:run )?test)\b/.test(command)) return 'test'
   if (/\b(?:type-?check|tsc)\b/.test(command)) return 'typecheck'
   return /\blint\b/.test(command) ? 'lint' : 'other'
 }
 
-function emptyTestRun(command: string, output: string, code: number | null, timedOut: boolean): boolean {
+function emptyTestRun(
+  command: string,
+  output: string,
+  code: number | null,
+  timedOut: boolean
+): boolean {
   if (timedOut || verifyCommandKind(command) !== 'test') return false
   if (code === 0) return looksLikeNoTestsFound(output)
   // Jest may exit 1 for an empty suite. Preserve other process failures.
@@ -99,18 +108,13 @@ function missingTestingLibraryPackages(output: string): string[] {
 
 /** CRA + bare `jest` creates conflicting runners (jest-circus Validation Error). */
 function looksLikeJestRunnerConflict(output: string): boolean {
-  return (
-    /testRunner option was not found/i.test(output) ||
-    /jest-circus\/runner/i.test(output)
-  )
+  return /testRunner option was not found/i.test(output) || /jest-circus\/runner/i.test(output)
 }
 
 function craTestCommand(viaNpmScript: boolean): string {
   // --passWithNoTests: empty projects must not fail Eris verify
   const flags = '--watchAll=false --passWithNoTests'
-  return viaNpmScript
-    ? `CI=true npm test -- ${flags}`
-    : `CI=true npx react-scripts test ${flags}`
+  return viaNpmScript ? `CI=true npm test -- ${flags}` : `CI=true npx react-scripts test ${flags}`
 }
 
 function isBareJestScript(script: string | undefined): boolean {
@@ -119,12 +123,17 @@ function isBareJestScript(script: string | undefined): boolean {
   return /^jest(\s|$)/.test(s) || /^npx\s+jest(\s|$)/.test(s)
 }
 
+export type VerificationSelection = Record<string, ('node' | 'go' | 'rust' | 'python')[]>
 export type VerifyOptions = {
+  verificationByRoot?: VerificationSelection
+  changedPaths?: string[]
+  workspaceRoot?: string
   /** Prefer typecheck/lint over full test suite (mid-loop). */
   preferTypecheck?: boolean
   /** When false, never run npm install during verify. */
   allowInstall?: boolean
   /** Asked before each install; resolve false to skip it. */
+  approveCheck?: (command: string) => Promise<boolean>
   approveInstall?: (command: string) => Promise<boolean>
 }
 
@@ -132,7 +141,7 @@ export type VerifyOptions = {
  * Pick a verify command from package.json.
  * Prefer Create React App's runner over bare jest (avoids jest-circus conflicts).
  */
-export function detectVerifyCommand(
+function detectNodeCommand(
   workspacePath: string,
   opts?: Pick<VerifyOptions, 'preferTypecheck'>
 ): string | null {
@@ -206,7 +215,10 @@ function remediationForVerifyFailure(workspacePath: string, output: string): str
   if (looksLikeNoTestsFound(output)) {
     return '\n\nHint: No test files matched yet — add src/**/*.test.tsx (or use --passWithNoTests).'
   }
-  if (looksLikeJestRunnerConflict(output) || (deps['react-scripts'] && /jest-circus/i.test(output))) {
+  if (
+    looksLikeJestRunnerConflict(output) ||
+    (deps['react-scripts'] && /jest-circus/i.test(output))
+  ) {
     return (
       '\n\nHint: Create React App must use `react-scripts test`, not bare `jest`. ' +
       'Fix package.json: set `"test": "react-scripts test"`, remove a top-level `jest` dependency, ' +
@@ -244,10 +256,47 @@ async function ensureNpmInstall(
   }
 }
 
+export function verificationPlan(
+  root: string,
+  opts?: Pick<VerifyOptions, 'preferTypecheck' | 'workspaceRoot' | 'verificationByRoot'>
+) {
+  const has = (path: string) => existsSync(join(root, path))
+  const commands: string[] = []
+  const selection = opts?.verificationByRoot?.[resolve(root).split(sep).join('/')]
+  const use = (id: 'node' | 'go' | 'rust' | 'python', found: boolean) =>
+    selection ? selection.includes(id) : found
+  const node = detectNodeCommand(root, opts)
+  const lockRoot =
+    has('pnpm-lock.yaml') || has('yarn.lock') || has('package-lock.json')
+      ? root
+      : (opts?.workspaceRoot ?? root)
+  const manager = existsSync(join(lockRoot, 'pnpm-lock.yaml'))
+    ? 'pnpm'
+    : existsSync(join(lockRoot, 'yarn.lock'))
+      ? 'yarn'
+      : 'npm'
+  if (node && use('node', true))
+    commands.push(
+      node
+        .replace(/\bnpm\b/, manager)
+        .replace(/^npx /, manager === 'npm' ? 'npx --no-install ' : manager + ' exec ')
+    )
+  if (use('go', has('go.mod'))) commands.push('go test ./...')
+  if (use('rust', has('Cargo.toml'))) commands.push('cargo test --offline')
+  if (use('python', has('pyproject.toml') || has('requirements.txt') || has('pytest.ini')))
+    commands.push(process.platform === 'win32' ? 'python -m pytest' : 'python3 -m pytest')
+  return commands
+}
+
+export function detectVerifyCommand(root: string, opts?: Pick<VerifyOptions, 'preferTypecheck'>) {
+  return verificationPlan(root, opts)[0] ?? null
+}
+
 async function executeVerification(
   workspacePath: string,
   signal?: AbortSignal,
-  opts?: VerifyOptions
+  opts?: VerifyOptions,
+  command?: string
 ): Promise<VerifyResult> {
   // Diagnostics runs never spawn verification processes; scenarios script them.
   const diagnostics = activeDiagnosticsScope()
@@ -263,10 +312,17 @@ async function executeVerification(
       skipReason: 'diagnostics'
     }
   }
-  const allowInstall = opts?.allowInstall !== false
+  const allowInstall =
+    opts?.allowInstall === true &&
+    !!opts.approveInstall &&
+    !!command?.match(/^(CI=true )?(npm|npx) /)
   const approve = async (cmd: string) => !opts?.approveInstall || opts.approveInstall(cmd)
-  const command = detectVerifyCommand(workspacePath, {
-    preferTypecheck: opts?.preferTypecheck
+  const denied = (cmd: string): VerifyResult => ({
+    ok: false,
+    command: cmd,
+    skipped: true,
+    skipReason: 'permission',
+    detail: 'Permission denied for ' + cmd
   })
   if (!command) {
     return {
@@ -278,6 +334,7 @@ async function executeVerification(
     }
   }
 
+  if (opts?.approveCheck && !(await opts.approveCheck(command))) return denied(command)
   let installNote = ''
   let ensured = { ran: false, ok: true, detail: '' }
   if (allowInstall) {
@@ -318,6 +375,7 @@ async function executeVerification(
     if (pkg && allDeps(pkg)['react-scripts']) {
       const fallback = craTestCommand(false)
       if (fallback !== command) {
+        if (opts?.approveCheck && !(await opts.approveCheck(fallback))) return denied(fallback)
         const retry = await runWorkspaceCommand(workspacePath, fallback, {
           signal,
           timeoutMs: 120_000
@@ -351,7 +409,7 @@ async function executeVerification(
     })
     const tlOut = [tlInstall.stdout, tlInstall.stderr].filter(Boolean).join('\n').trim()
     installNote += `Missing test libraries — ran:\n$ ${installCmd}\n${tlOut}\n\n`
-      if (tlInstall.ok && !tlInstall.timedOut) {
+    if (tlInstall.ok && !tlInstall.timedOut) {
       // Ensure CRA jest-dom matchers are wired
       const setupTs = join(workspacePath, 'src', 'setupTests.ts')
       const setupJs = join(workspacePath, 'src', 'setupTests.js')
@@ -395,10 +453,7 @@ async function executeVerification(
       signal,
       timeoutMs: 300_000
     })
-    const installOut = [retryInstall.stdout, retryInstall.stderr]
-      .filter(Boolean)
-      .join('\n')
-      .trim()
+    const installOut = [retryInstall.stdout, retryInstall.stderr].filter(Boolean).join('\n').trim()
     installNote += `Missing local tool — ran npm install:\n${installOut}\n\n`
     if (retryInstall.ok && !retryInstall.timedOut) {
       ran = await runWorkspaceCommand(workspacePath, usedCommand, {
@@ -435,34 +490,143 @@ async function executeVerification(
   }
 }
 
+/** Pick the nearest manifest for each changed file. Never fall back from an unchecked package to unrelated root tests. */
+export function verificationRoots(root: string, paths: string[]) {
+  const base = resolve(root)
+  const roots = new Set<string>()
+  const markers = [
+    'package.json',
+    'go.mod',
+    'Cargo.toml',
+    'pyproject.toml',
+    'requirements.txt',
+    'pytest.ini'
+  ]
+  for (const file of new Set(paths)) {
+    const target = resolve(base, file)
+    const rel = relative(base, target)
+    if (!rel) {
+      roots.add(base)
+      continue
+    }
+    if (isAbsolute(rel) || rel.split(sep)[0] === '..' || !isPathInside(base, target))
+      throw Error('Cannot verify changes outside the workspace')
+    let dir = dirname(target)
+    while (dir !== base && !markers.some((name) => existsSync(join(dir, name)))) {
+      const next = dirname(dir)
+      if (next === dir) throw Error('Cannot locate package in workspace')
+      dir = next
+    }
+    roots.add(dir)
+    if (roots.size > 16) throw Error('More than 16 affected packages. Verify in smaller groups.')
+  }
+  return roots.size ? [...roots] : [base]
+}
+
 export async function runVerify(
   workspacePath: string,
   signal?: AbortSignal,
   opts?: VerifyOptions
 ): Promise<VerifyResult> {
-  const result = await executeVerification(workspacePath, signal, opts)
+  if (activeDiagnosticsScope())
+    return withEvidence(await executeVerification(workspacePath, signal, opts))
+  if (opts?.changedPaths?.length) {
+    const roots = verificationRoots(workspacePath, opts.changedPaths)
+    if (roots.length !== 1 || roots[0] !== resolve(workspacePath)) {
+      const packages: VerifyResult[] = []
+      for (const dir of roots) {
+        signal?.throwIfAborted()
+        const label = JSON.stringify(relative(workspacePath, dir) || '.')
+        const approve = (command: string) =>
+          opts.approveCheck!('Package ' + label + ' — ' + command)
+        const result = await runVerify(dir, signal, {
+          ...opts,
+          workspaceRoot: workspacePath,
+          changedPaths: undefined,
+          allowInstall: false,
+          approveCheck: opts.approveCheck ? approve : undefined
+        })
+        const prefix = 'Package ' + label + ' — '
+        const checks = result.checks ?? (result.check ? [result.check] : [])
+        const scoped = checks.map((check) => ({ ...check, command: prefix + check.command }))
+        packages.push({
+          ...result,
+          command: prefix + result.command,
+          detail: prefix + result.detail,
+          checks: scoped,
+          check: scoped.find((check) => check.command === prefix + result.command) ?? scoped[0]
+        })
+        if (!result.ok) break
+      }
+      const primary = packages.find((r) => !r.ok) ?? packages.find((r) => r.skipped) ?? packages[0]!
+      return {
+        ...primary,
+        checks: packages.flatMap((r) => r.checks ?? []),
+        detail: packages.map((r) => r.detail).join('\n')
+      }
+    }
+  }
+  const commands = verificationPlan(workspacePath, opts)
+  if (!commands.length) return executeVerification(workspacePath, signal, opts)
+  const results: VerifyResult[] = []
+  for (const command of commands) {
+    signal?.throwIfAborted()
+    const result = withEvidence(await executeVerification(workspacePath, signal, opts, command))
+    results.push(result)
+    if (!result.ok || opts?.preferTypecheck) break
+  }
+  const primary = results.find((r) => !r.ok) ?? results.find((r) => r.skipped) ?? results[0]!
+  if (results.length === 1) return primary
+  return {
+    ...primary,
+    detail: results.map((r) => '$ ' + r.command + '\n' + r.detail).join('\n'),
+    checks: results.flatMap((r) => (r.check ? [r.check] : []))
+  }
+}
+
+function withEvidence(result: VerifyResult): VerifyResult {
   if (!result.command || result.command === 'npm install') return result
   const kind = verifyCommandKind(result.command)
   const output = result.detail.replace(new RegExp(String.fromCharCode(27) + '\\[[0-9;]*m', 'g'), '')
-  const countMatch = kind === 'test' ?
-    /^\s*Tests:\s*(?:.*?,\s*)?(\d+) total\s*$/mi.exec(output) ??
-    /^\s*[#ℹ] tests (\d+)\s*$/mi.exec(output) ??
-    /^\s*Tests\s+[^\n]*\((\d+)\)\s*$/m.exec(output) : null
+  const countMatch =
+    kind === 'test'
+      ? (/^\s*Tests:\s*(?:.*?,\s*)?(\d+) total\s*$/im.exec(output) ??
+        /^\s*[#ℹ] tests (\d+)\s*$/im.exec(output) ??
+        /^\s*Tests\s+[^\n]*\((\d+)\)\s*$/m.exec(output))
+      : null
   const testCount = countMatch ? Number(countMatch[1]) : undefined
-  const emptyOutput = /^(?:No (?:test files|tests) found(?:, exiting with code 0)?|TAP version \d+\n1\.\.0)\s*$/mi.test(output)
+  const emptyOutput =
+    /^(?:No (?:test files|tests) found(?:, exiting with code 0)?|TAP version \d+\n1\.\.0)\s*$/im.test(
+      output
+    )
   // Jest and Vitest may combine pending, skipped and todo counts. A mixed
   // suite with even one pass must keep its project-level result.
-  const onlySkipped = /^\s*Tests[:\s]+\d+ (?:skipped|todo|pending)(?:\s*[,|]\s*\d+ (?:skipped|todo|pending))*(?:,\s*\d+ total|\s*\(\d+\))\s*$/mi.test(output)
-  const nodeNoExecutedTests = kind === 'test' && testCount !== undefined &&
-    /^[#ℹ] pass 0\s*$/m.test(output) && /^[#ℹ] fail 0\s*$/m.test(output) &&
+  const onlySkipped =
+    /^\s*Tests[:\s]+\d+ (?:skipped|todo|pending)(?:\s*[,|]\s*\d+ (?:skipped|todo|pending))*(?:,\s*\d+ total|\s*\(\d+\))\s*$/im.test(
+      output
+    )
+  const nodeNoExecutedTests =
+    kind === 'test' &&
+    testCount !== undefined &&
+    /^[#ℹ] pass 0\s*$/m.test(output) &&
+    /^[#ℹ] fail 0\s*$/m.test(output) &&
     Number(/^[#ℹ] skipped (\d+)\s*$/m.exec(output)?.[1] ?? 0) +
-      Number(/^[#ℹ] todo (\d+)\s*$/m.exec(output)?.[1] ?? 0) === testCount
-  const empty = kind === 'test' && result.ok &&
-    (testCount === 0 || result.skipReason === 'no-tests' || onlySkipped || nodeNoExecutedTests ||
+      Number(/^[#ℹ] todo (\d+)\s*$/m.exec(output)?.[1] ?? 0) ===
+      testCount
+  const empty =
+    kind === 'test' &&
+    result.ok &&
+    (testCount === 0 ||
+      /no tests ran|running 0 tests(?![\s\S]*running [1-9])|\[no test files\]/i.test(output) ||
+      result.skipReason === 'no-tests' ||
+      onlySkipped ||
+      nodeNoExecutedTests ||
       (testCount === undefined && emptyOutput))
   const skipped = result.skipped || empty
   const check: ProjectCheckEvidence = {
-    kind, command: result.command, scope: 'project',
+    kind,
+    command: result.command,
+    scope: 'project',
     status: skipped ? 'skipped' : result.ok ? 'passed' : 'failed',
     testCount: empty ? 0 : testCount,
     // Project scripts have no requirement mapping. Successful checks are project evidence.
@@ -470,11 +634,13 @@ export async function runVerify(
   }
   return {
     ...result,
-    ...(empty ? {
-      skipped: true,
-      skipReason: 'no-tests' as const,
-      detail: result.detail.replace('Verify passed:', 'Verify skipped (zero tests executed):')
-    } : {}),
+    ...(empty
+      ? {
+          skipped: true,
+          skipReason: 'no-tests' as const,
+          detail: result.detail.replace('Verify passed:', 'Verify skipped (zero tests executed):')
+        }
+      : {}),
     check
   }
 }

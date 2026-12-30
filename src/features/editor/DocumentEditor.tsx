@@ -1,7 +1,12 @@
 import { useLayoutEffect, useRef } from 'react'
 import { monaco } from 'react-monaco-editor'
 import type { editor } from 'monaco-editor'
-import { bindDocument, documentText, markDocumentChanged } from '@/state/documents'
+import {
+  documentSnapshot,
+  bindDocument,
+  documentText,
+  markDocumentChanged
+} from '@/state/documents'
 
 type ModelEntry = { model: editor.ITextModel; view: editor.ICodeEditorViewState | null }
 const models = new Map<string, ModelEntry>()
@@ -73,6 +78,7 @@ export function DocumentEditor(props: Props) {
       const model = ed.getModel()
       if (!model) return
       const callback = latest.current.onChange
+      const path = latest.current.path
       const first = markDocumentChanged(latest.current.path)
       if (pending.current) {
         clearTimeout(pending.current.timer)
@@ -80,7 +86,12 @@ export function DocumentEditor(props: Props) {
       }
       if (first) callback(model.getValue())
       else
-        pending.current = { flush: () => callback(model.getValue()), timer: setTimeout(flush, 120) }
+        pending.current = {
+          flush: () => {
+            if (documentSnapshot(path).dirty) callback(model.getValue())
+          },
+          timer: setTimeout(flush, 120)
+        }
     })
     return () => {
       flush()

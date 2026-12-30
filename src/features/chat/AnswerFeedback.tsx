@@ -115,7 +115,7 @@ export function AnswerFeedback({ message, question }: { message: ChatMessage; qu
                 initialTitle={draft.title}
                 initialDescription={draft.description}
                 initialIncludeLogs={false}
-                initialIncludeDiagnostics
+                initialIncludeDiagnostics={false}
                 onClose={() => setOpen(false)}
               />
             </div>

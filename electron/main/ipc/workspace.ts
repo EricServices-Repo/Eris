@@ -1,4 +1,5 @@
 import { attachRestoredProject } from '../services/profile-workspaces'
+import { readDraft, saveDraft, clearDraft } from '../services/editor-drafts'
 import { ipcMain, dialog } from 'electron'
 import { existsSync } from 'fs'
 import {
@@ -14,7 +15,7 @@ import {
   renameWorkspace,
   removeWorkspace
 } from '../services/workspace'
-import { writeTextFile, languageFromPath } from '../services/files'
+import { saveEditorText, languageFromPath, previewFileBytes } from '../services/files'
 import { workspaceRequest } from '../services/workspace-worker-client'
 import { invalidateWorkspaceRulesCache } from '../services/chats'
 import { setWorkspaceFsChangeHandler, stopWorkspaceWatcher } from '../services/workspace-watcher'
@@ -35,6 +36,8 @@ import { getWorkspaceSettings, invalidateResolvedSettingsCache } from '../servic
 import {
   isWorkspaceTrusted,
   riskyWorkspaceSettings,
+  workspaceAllowedCommands,
+  revokeWorkspaceCommands,
   setWorkspaceTrusted
 } from '../services/workspace-trust'
 
@@ -167,10 +170,21 @@ export function registerWorkspaceIpc(): void {
     return {
       workspacePath: ws,
       trusted: isWorkspaceTrusted(ws),
+      grants: workspaceAllowedCommands(ws),
       risky: riskyWorkspaceSettings(getWorkspaceSettings(ws))
     }
   })
 
+  ipcMain.handle('workspace:revokeCommands', (event, root: string) => {
+    if (
+      root !== appState.currentWorkspace ||
+      !root ||
+      event.sender !== appState.mainWindow?.webContents ||
+      event.senderFrame !== event.sender.mainFrame
+    )
+      throw new Error('Workspace changed')
+    revokeWorkspaceCommands(root)
+  })
   ipcMain.handle('workspace:setTrust', (_e, trusted: boolean) => {
     const ws = appState.currentWorkspace
     if (!ws) return false
@@ -194,17 +208,135 @@ export function registerWorkspaceIpc(): void {
       maxDepth: Number.isFinite(maxDepth) ? Math.max(0, Math.min(8, Math.floor(maxDepth))) : 0
     })
   })
+  ipcMain.handle('editor:previewBytes', async (event, path: string) => {
+    const win = appState.mainWindow
+    const root = appState.currentWorkspace
+    if (
+      !win ||
+      !root ||
+      event.sender !== win.webContents ||
+      event.senderFrame !== win.webContents.mainFrame ||
+      typeof path !== 'string'
+    )
+      return
+    assertRendererPathAllowed(path, 'read')
+    const preview = await previewFileBytes(path)
+    if (root !== appState.currentWorkspace || win.isDestroyed()) return
+    await dialog.showMessageBox(win, {
+      message: 'Read-only preview · ' + preview.format + (preview.partial ? ' · excerpt' : ''),
+      detail: preview.content.replaceAll('\0', '�'),
+      buttons: ['Close']
+    })
+  })
   ipcMain.handle('fs:read', async (_e, path: string) => {
     assertRendererPathAllowed(path, 'read')
     const file = await workspaceRequest({ type: 'read', path })
     return { ...file, language: languageFromPath(path) }
   })
-  ipcMain.handle('fs:write', (_e, path: string, content: string) => {
+  ipcMain.handle('fs:write', async (_e, path: string, content: string, expected: string | null) => {
     assertRendererPathAllowed(path, 'write')
-    writeTextFile(path, content)
+    const result = await saveEditorText(path, content, expected)
+    if (result !== true) return result
+    await clearDraft(path).catch(() => logWarn('Editor draft cleanup pending'))
     warmSavedCode(path)
     return true
   })
+  ipcMain.handle('editor:recover', async (event, path: string) => {
+    const win = appState.mainWindow
+    const root = appState.currentWorkspace
+    if (
+      !win ||
+      event.sender !== win.webContents ||
+      event.senderFrame !== win.webContents.mainFrame ||
+      !root
+    )
+      return null
+    assertRendererPathAllowed(path, 'read')
+    const draft = await readDraft(path)
+    if (!draft || root !== appState.currentWorkspace) return null
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question',
+      message: 'Restore the encrypted draft?',
+      detail: path + '\nThe draft stays on this device until saved or deleted.',
+      buttons: ['Restore', 'Delete draft', 'Later'],
+      defaultId: 0,
+      cancelId: 2
+    })
+    if (response === 1) await clearDraft(path)
+    return response === 0 && root === appState.currentWorkspace ? draft : null
+  })
+  ipcMain.handle(
+    'editor:decision',
+    async (
+      event,
+      kind: string,
+      path: string,
+      content: string,
+      baseline: string,
+      original?: string
+    ) => {
+      const win = appState.mainWindow
+      if (
+        !win ||
+        event.sender !== win.webContents ||
+        event.senderFrame !== win.webContents.mainFrame ||
+        typeof path !== 'string'
+      )
+        return 2
+      if (
+        typeof content !== 'string' ||
+        typeof baseline !== 'string' ||
+        content.length > 8000000 ||
+        baseline.length > 8000000
+      )
+        return 2
+      assertRendererPathAllowed(path, 'read')
+      const conflict = kind === 'changed' || kind === 'deleted'
+      const result = await dialog.showMessageBox(win, {
+        type: 'warning',
+        defaultId: conflict ? 2 : 0,
+        cancelId: 2,
+        message: conflict ? 'File ' + kind + ' on disk' : 'Save changes before closing?',
+        detail:
+          path.slice(0, 4096) +
+          (conflict ? '' : '\nEncrypted drafts stay on this computer until saved or deleted.'),
+        buttons: conflict
+          ? [
+              kind === 'deleted' ? 'Recreate' : 'Overwrite',
+              kind === 'deleted' ? 'Keep editing' : 'Reload disk version',
+              'Cancel',
+              ...(kind === 'changed' ? ['Compare'] : [])
+            ]
+          : ['Save', 'Discard', 'Cancel', 'Keep encrypted draft']
+      })
+      if (result.response === 3 && !conflict) {
+        try {
+          await saveDraft(path, content, baseline)
+          return 1
+        } catch (error) {
+          dialog.showErrorBox('Could not keep recovery draft', String(error))
+          return 2
+        }
+      }
+      if (result.response === 3 && conflict) {
+        let i = 0
+        while (i < content.length && content[i] === baseline[i]) i++
+        const sample = (value: string) => value.slice(Math.max(0, i - 120), i + 550)
+        await dialog.showMessageBox(win, {
+          message: 'First difference near line ' + content.slice(0, i).split('\n').length,
+          detail:
+            (typeof original === 'string' ? 'Opened version\n' + sample(original) + '\n\n' : '') +
+            'Editor\n' +
+            sample(content) +
+            '\n\nDisk\n' +
+            sample(baseline),
+          buttons: ['Return to decision']
+        })
+      }
+      if (!conflict && result.response === 1) await clearDraft(path)
+      return result.response
+    }
+  )
   ipcMain.handle('fs:pickFiles', async () => {
     if (!appState.mainWindow) return [] as string[]
     const result = await dialog.showOpenDialog(appState.mainWindow, {

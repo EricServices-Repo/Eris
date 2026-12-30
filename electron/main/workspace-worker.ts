@@ -1,3 +1,4 @@
+import { workspaceGlob, workspaceGrep } from './services/workspace-scan'
 import { ProcessRecallStore } from './services/process-recall'
 import { captureContextEvidence, validateContextEvidence } from './services/context-evidence-worker'
 import { parentPort } from 'worker_threads'
@@ -15,6 +16,10 @@ import type { WorkspaceRequest } from './services/workspace-worker-protocol'
 const recall = new ProcessRecallStore()
 export async function handleWorkspaceRequest(request: WorkspaceRequest): Promise<unknown> {
   switch (request.type) {
+    case 'grep':
+      return workspaceGrep(request.root, request.pattern, { glob: request.glob,stop:request.stop,maxResults:request.stop?400:undefined })
+    case 'glob':
+      return workspaceGlob(request.root, request.pattern,request.stop?400:undefined,request.stop)
     case 'tree':
       return listTree(request.root, 0, request.maxDepth)
     case 'read':
@@ -93,7 +98,12 @@ export async function handleWorkspaceRequest(request: WorkspaceRequest): Promise
     case 'chat-delete':
       return chatDatabase(request.dir).remove(request.id)
     case 'chat-append':
-      return chatDatabase(request.dir).append(request.id, request.message, request.model, request.anchor)
+      return chatDatabase(request.dir).append(
+        request.id,
+        request.message,
+        request.model,
+        request.anchor
+      )
     case 'context-source-scope':
       return chatDatabase(request.dir).scopeContextSource(
         request.id,

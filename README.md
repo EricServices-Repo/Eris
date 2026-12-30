@@ -25,7 +25,7 @@ Most AI editors bolt a chat box onto an editor. Eris is built the other way arou
 
 - **Your code, your models.** Use local GGUF models, Ollama or LM Studio on your own machine, and nothing leaves it. Or pick an OpenAI-compatible API, OpenRouter, or Eris Cloud. The model picker always shows where a turn runs.
 - **An agent that finishes the job, and admits when it didn't.** Every request becomes a scoped task with explicit permissions. The agent verifies code changes (typecheck or tests) before it answers, and a second check reviews the answer against the evidence. Unfinished work is reported as unfinished.
-- **Nothing lands without you.** Edits appear as hunks in the file they change, backed by checkpoints, with **Keep** and **Undo** on each. Shell commands, pushes and MCP calls ask for approval first.
+- **Review file changes.** Agent edits can reach disk before review. Checkpoints and inline **Keep** and **Undo** let you inspect and reverse changes. Set strict command approval to review each execution.
 - **Built for real projects.** Specialist agents and git-worktree background jobs. Project rules, memory, skills and MCP servers. Long-running work with stall detection, bounded recovery and live progress.
 
 ## Features
@@ -79,13 +79,20 @@ Most AI editors bolt a chat box onto an editor. Eris is built the other way arou
 
 - **Scoped authority.** Each request carries a task contract. A code sample in chat doesn't authorize editing a file, and recalled text or a specialist's summary can't widen permissions.
 - **Every tool call is gated.** The tool must be allowed for this task, the path must be inside the project, and a file must have been read, unchanged since, before it can be edited.
-- **Approvals** for commands, pushes and MCP calls, with a per-workspace "Always allow" list. Workspace trust limits settings from untrusted folders.
+- **Command policy** controls shell commands, pushes and MCP calls. Workspace trust limits settings from untrusted folders.
 - **Credentials stay in the main process**, in a local file or the OS vault. The sandboxed UI only knows whether a key exists.
 - **Remote models don't get your history** unless you turn recall sharing on.
 
 ### Account and sync
 
-Signing in with an [EricServic.es](https://www.ericservic.es) account syncs settings, projects, chats and skills across computers. Project files, model weights and API keys are not uploaded. Signing in also enables Eris Cloud. Without an account, everything else works.
+Signing in with an [EricServic.es](https://www.ericservic.es) account enables Eris Cloud and account usage reporting. Automatic [profile sync](docs/PROFILE-SYNC.md) starts disabled on a fresh profile. Enable it or choose a manual upload to send settings, skills, project names, repository links and complete selected chats, including saved thinking text. This also applies to local-model chats, which may contain source code. Project files, model weights and API keys are excluded from the profile export.
+
+### Operating controls
+
+- Eris admits up to three independent chat tasks by default. Set **Concurrent chat tasks** to one for serial execution. A task in the same thread or a conflicting writer waits for its turn. Local inference may queue separately. Two background jobs can run by default, with separate dependencies unless you opt into linking.
+- **Ask** exempts recognized inspections and remembered commands. **Strict** requires approval for each allowed execution, including inspections. **Auto** skips these prompts. Review and revoke remembered permissions under General. File edits have their own review flow.
+- Choosing a local model keeps its inference local. Tools, web access, remote model connections, account services and public feedback can still send data. Review [new profile defaults](docs/OPERATING-DEFAULTS.md) and choose project and chat exclusions under Account before enabling sync.
+- The OS vault is preferred for new credentials. Local sequence reuse and the optional second sequence start disabled. The second sequence requires additional memory. CPU semantic search, vector caching and agent outcome telemetry are opt-in.
 
 ## Get started
 

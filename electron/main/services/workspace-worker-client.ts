@@ -4,7 +4,7 @@ import { join } from 'path'
 import { app, utilityProcess } from 'electron'
 import type { WorkspaceRequest, WorkspaceReply, WorkspaceResult } from './workspace-worker-protocol'
 
-type Lane = 'io' | 'index' | 'chat' | 'context'
+type Lane = 'search' | 'io' | 'index' | 'chat' | 'context'
 type Pending = {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
@@ -66,13 +66,16 @@ function dispatchWorkspaceRequest<T extends WorkspaceRequest>(
   request: T
 ): Promise<WorkspaceResult<T>> {
   if (stopping) return Promise.reject(new Error('Eris is shutting down'))
-  const lane: Lane = request.type.startsWith('context-')
-    ? 'context'
-    : request.type.startsWith('chat-')
-      ? 'chat'
-      : request.type === 'index' || request.type === 'patch-index'
-        ? 'index'
-        : 'io'
+  const lane: Lane =
+    request.type === 'grep' || request.type === 'glob'
+      ? 'search'
+      : request.type.startsWith('context-')
+        ? 'context'
+        : request.type.startsWith('chat-')
+          ? 'chat'
+          : request.type === 'index' || request.type === 'patch-index'
+            ? 'index'
+            : 'io'
   let state = lanes.get(lane)
   if (!state) {
     const worker = openLane(lane)
@@ -99,6 +102,8 @@ function dispatchWorkspaceRequest<T extends WorkspaceRequest>(
     worker.unref()
   }
   const { worker, pending } = state
+  if (lane === 'search' && pending.size >= 8)
+    return Promise.reject(new Error('Search queue full. Retry after pending scans finish.'))
   if (lane === 'context' && pending.size >= 64) return Promise.reject(new Error('Context queue full'))
   worker.ref()
   return new Promise((resolve, reject) => {
@@ -108,7 +113,7 @@ function dispatchWorkspaceRequest<T extends WorkspaceRequest>(
         // A dead worker must not leave queued reads or writes hanging forever.
         void worker.terminate()
       },
-      lane === 'index' ? 180_000 : 60_000
+      lane === 'index' ? 180_000 : lane === 'search' ? 20000 : 60_000
     )
     pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer })
     try {

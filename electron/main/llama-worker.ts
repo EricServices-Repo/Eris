@@ -7,7 +7,13 @@ import { infillStops } from '../../src/shared/inline-completion'
 import { createAbortLedger } from './services/llama-abort-ledger'
 import { thoughtSegmentOptions } from './services/reasoning-split'
 import type { ReasoningLevel } from '../../src/shared/settings-schema'
-import { allocationFacts, createContextWithVramFallback, fullOffloadMmap, placeModel } from './services/vram-fit'
+import {
+  createChatContext,
+  allocationFacts,
+  createContextWithVramFallback,
+  fullOffloadMmap,
+  placeModel
+} from './services/vram-fit'
 import {
   messagesToLlamaHistory,
   nativeStopReason,
@@ -28,6 +34,7 @@ type Incoming =
       requestId: string
       preferEgpu?: boolean
       allowCpuSpill?: boolean
+      secondSequence?: boolean
       gpu?: 'auto' | 'metal' | 'cuda' | 'vulkan' | false
     }
   | {
@@ -188,7 +195,8 @@ async function handleLoad(
   requestId: string,
   gpu: 'auto' | 'metal' | 'cuda' | 'vulkan' | false = 'auto',
   minContext?: number,
-  allowCpuSpill = true
+  allowCpuSpill = true,
+  secondSequence = false
 ): Promise<void> {
   try {
     contextMax = Math.max(512, contextSize)
@@ -214,7 +222,14 @@ async function handleLoad(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const placed = await placeModel<any, any>({
       load: (options) => llama.loadModel(options),
-      createContext: (loaded, options) => loaded.createContext(options),
+      createContext: (loaded, options) =>
+        createChatContext(
+          (o) => loaded.createContext(o),
+          options,
+          loaded,
+          () => llama.getVramState(),
+          secondSequence && llama.gpu !== false
+        ),
       disposeModel: async (loaded) => {
         await loaded.dispose?.()
       },
@@ -646,7 +661,8 @@ function onMessage(raw: Incoming): void {
           raw.requestId,
           raw.gpu ?? 'auto',
           raw.contextMin,
-          raw.allowCpuSpill
+          raw.allowCpuSpill,
+          raw.secondSequence
         )
       )
       break

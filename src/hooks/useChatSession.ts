@@ -45,7 +45,7 @@ import {
   setToolActivity,
   setAgentStatus
 } from '@/state/chat-stream'
-import { snapshotTab } from '@/state/documents'
+import { documentMatches, documentSnapshot, snapshotTab } from '@/state/documents'
 import { mergeChatTail } from '@/shared/chat-pages'
 import { nextQueueAction, type QueuedChatDraft, type QueuePause } from '@/shared/chat-queue'
 
@@ -115,7 +115,6 @@ export function useChatSession({
   tabsRef,
   setTabs,
   activeFile,
-  setActiveFile,
   openFile,
   setRightPanel,
   setRightCollapsed,
@@ -1031,44 +1030,34 @@ export function useChatSession({
         const touched = [...changedFiles.current]
         changedFiles.current.clear()
         const prev = tabsRef.current
-        const updates: OpenTab[] = []
-        let changed = false
         for (const tab of prev) {
           const normalized = tab.path.replace(/\\/g, '/')
+          const held = () =>
+            pendingDiffsRef.current.some((diff) => {
+              const path = diff.path.split(' → ')[0]?.replace(/\\/g, '/')
+              return (
+                diff.status === 'pending' &&
+                (normalized === path || normalized.endsWith('/' + path))
+              )
+            })
           if (
             tab.dirty ||
             tab.loaded === false ||
+            held() ||
             !touched.some((path) => normalized === path || normalized.endsWith('/' + path))
-          ) {
-            updates.push(tab)
-            continue
-          }
-          const held = pendingDiffsRef.current.some((diff) => {
-            if (diff.status !== 'pending') return false
-            const path = diff.path.split(' → ')[0] || ''
-            return tab.path === path || tab.path.endsWith('/' + path) || tab.path.endsWith(path)
-          })
-          if (held) {
-            updates.push(tab)
-            continue
-          }
-          try {
-            const file = await window.ide.readFile(tab.path)
-            if (file.content !== tab.content) {
-              changed = true
-              updates.push({ ...tab, content: file.content, dirty: false })
-            } else {
-              updates.push(tab)
-            }
-          } catch {
-            changed = true
-          }
-        }
-        if (changed) {
-          setTabs(updates)
-          setActiveFile((cur) =>
-            cur && updates.some((t) => t.path === cur) ? cur : (updates[0]?.path ?? null)
           )
+            continue
+          const snapshot = documentSnapshot(tab.path, tab.content)
+          if (snapshot.dirty || snapshot.content !== tab.content) continue
+          const file = await window.ide.readFile(tab.path).catch(() => null)
+          if (file && file.content !== tab.content && requestIdRef.current === requestId)
+            setTabs((current) =>
+              current.map((t) =>
+                t === tab && !held() && documentMatches(t.path, snapshot)
+                  ? { ...t, content: file.content }
+                  : t
+              )
+            )
         }
       }, 400)
     })
@@ -1101,7 +1090,7 @@ export function useChatSession({
       setAgentStatus(`${status} · ${Math.round(elapsedMs / 1000)}s · ~${Math.floor(chars / 4)} tokens${last}`)
     })
     const offApproval = window.ide.onChatApprovalRequest(
-      ({ requestId, approvalId, kind, command, toolName, canAlwaysAllow }) => {
+      ({ requestId, approvalId, kind, command, toolName, canAlwaysAllow, root, policy }) => {
         if (requestId !== requestIdRef.current && kind !== 'mcp') {
           // The main process holds tickets while their thread is in the background.
           if (recentRequestsRef.current.has(requestId)) return
@@ -1111,7 +1100,7 @@ export function useChatSession({
         setPendingApprovals((current) =>
           current.some((approval) => approval.approvalId === approvalId)
             ? current
-            : [...current, { approvalId, kind, command, toolName, canAlwaysAllow }]
+            : [...current, { approvalId, kind, command, toolName, canAlwaysAllow, root, policy }]
         )
       }
     )
@@ -1299,7 +1288,6 @@ export function useChatSession({
     setActiveThread,
     setThreads,
     setTabs,
-    setActiveFile,
     setRightPanel,
     setRightCollapsed,
     appendTerminal

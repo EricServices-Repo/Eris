@@ -4,7 +4,7 @@ import type { OpenTab } from '@/features/editor/EditorArea'
 import type { ActiveSkillRef } from '@/features/chat/ChatPanel'
 import { joinWorkspacePath, pathBasename } from '@/shared/paths'
 import type { RightPanel } from './useLayout'
-import { forgetDocument, seedDocument, snapshotTab } from '@/state/documents'
+import { forgetDocument, seedDocument, documentSnapshot, documentMatches } from '@/state/documents'
 
 export type UseWorkspaceDeps = {
   setSettings: Dispatch<SetStateAction<AppSettings | null>>
@@ -39,23 +39,37 @@ export function useWorkspace({
   const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceRecord | null>(null)
   const workspacePath = activeWorkspace?.path ?? null
   const [tree, setTree] = useState<FileEntry[]>([])
+  const baselines = useRef(new Map<string, string>())
   const [tabs, updateTabs] = useState<OpenTab[]>([])
+  const tabsRef = useRef<OpenTab[]>([])
+  const recoveryChecked = useRef(new Set<string>())
   const setTabs: Dispatch<SetStateAction<OpenTab[]>> = useCallback((action) => {
-    updateTabs((previous) => {
-      const next = typeof action === 'function' ? action(previous) : action
-      for (const tab of next) {
-        const before = previous.find((entry) => entry.path === tab.path)
-        if (!before || before.content !== tab.content || (before.dirty !== tab.dirty && !tab.dirty))
-          seedDocument(tab)
+    // Run document-store side effects once, outside React's replayable updater.
+    const previous = tabsRef.current
+    const next = typeof action === 'function' ? action(previous) : action
+    for (const tab of next) {
+      const before = previous.find((entry) => entry.path === tab.path)
+      if (
+        !before ||
+        (tab.draftBaseline !== undefined && before.draftBaseline !== tab.draftBaseline) ||
+        before.content !== tab.content ||
+        (before.dirty !== tab.dirty && !tab.dirty)
+      ) {
+        baselines.current.delete(tab.path)
+        seedDocument(tab)
       }
-      const open = new Set(next.map((tab) => tab.path))
-      for (const tab of previous) if (!open.has(tab.path)) forgetDocument(tab.path)
-      return next
-    })
+    }
+    const open = new Set(next.map((tab) => tab.path))
+    for (const tab of previous)
+      if (!open.has(tab.path)) {
+        baselines.current.delete(tab.path)
+        recoveryChecked.current.delete(tab.path)
+        forgetDocument(tab.path)
+      }
+    tabsRef.current = next
+    updateTabs(next)
   }, [])
   const [activeFile, setActiveFile] = useState<string | null>(null)
-  const tabsRef = useRef<OpenTab[]>([])
-  tabsRef.current = tabs
   const [revealLine, setRevealLine] = useState<number | null>(null)
   const [indexMentions, setIndexMentions] = useState<Array<{ path: string; name: string }>>([])
   const workspaceGeneration = useRef(0)
@@ -87,8 +101,151 @@ export function useWorkspace({
     return list
   }, [])
 
+  const saves = useRef(new Map<string, Promise<boolean>>())
+  useEffect(() => {
+    const tab = tabs.find((t) => t.path === activeFile)
+    if (!tab || tab.loaded === false || tab.dirty || recoveryChecked.current.has(tab.path)) return
+    recoveryChecked.current.add(tab.path)
+    const snap = documentSnapshot(tab.path, tab.content)
+    void window.ide
+      .recoverDraft(tab.path)
+      .then((draft) => {
+        if (!draft || !documentMatches(tab.path, snap)) return
+        setTabs((prev) =>
+          prev.map((t) =>
+            t === tab && documentMatches(t.path, snap)
+              ? { ...t, content: draft.content, dirty: true, draftBaseline: draft.baseline }
+              : t
+          )
+        )
+      })
+      .catch((error) => window.alert('Draft recovery failed. ' + String(error)))
+  }, [activeFile, tabs, setTabs])
+  const saveFile = useCallback(
+    async (path: string): Promise<boolean> => {
+      const pending = saves.current.get(path)
+      if (pending) {
+        if (!(await pending) && saves.current.get(path) === pending) return false
+        if (saves.current.get(path) === pending) saves.current.delete(path)
+        return saveFile(path)
+      }
+      const selected = tabsRef.current.find((t) => t.path === path)
+      if (!selected || selected.loaded === false) return false
+      const version = documentSnapshot(path, selected.content)
+      const work = async () => {
+        try {
+          let expected: string | null =
+            baselines.current.get(path) ?? selected.draftBaseline ?? selected.content
+          const original = expected
+          let saved = version.content
+          if (expected.startsWith('\uFEFF') && !saved.startsWith('\uFEFF')) saved = '\uFEFF' + saved
+          for (;;) {
+            const result = await window.ide.writeFile(path, saved, expected)
+            if (result === true) break
+            const disk = result.conflict
+            let decision
+            do {
+              decision = await window.ide.editorDecision(
+                disk === null ? 'deleted' : 'changed',
+                path,
+                saved,
+                disk ?? '',
+                original
+              )
+            } while (decision === 3 && documentMatches(path, version))
+            if (!documentMatches(path, version)) return false
+            if (decision === 1 && disk !== null) {
+              saved = disk
+              break
+            }
+            if (decision !== 0) return false
+            expected = disk
+          }
+          if (!tabsRef.current.some((t) => t.path === path)) return false
+          baselines.current.set(path, saved)
+          const clean = documentMatches(path, version)
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.path !== path
+                ? t
+                : clean && documentMatches(path, version)
+                  ? { ...t, content: saved, dirty: false, draftBaseline: undefined }
+                  : { ...t, dirty: true }
+            )
+          )
+          return clean
+        } catch (error) {
+          window.alert('Save failed. Your changes remain open.\n' + String(error))
+          return false
+        }
+      }
+      const task = work()
+      saves.current.set(path, task)
+      try {
+        return await task
+      } finally {
+        if (saves.current.get(path) === task) saves.current.delete(path)
+      }
+    },
+    [setTabs]
+  )
+  const saveActive = useCallback(async () => {
+    if (activeFile) await saveFile(activeFile)
+  }, [activeFile, saveFile])
+  const prepareClose = useCallback(
+    async (only?: string) => {
+      const discarded = new Map<string, ReturnType<typeof documentSnapshot>>()
+      for (const tab of tabsRef.current) {
+        if (only && tab.path !== only) continue
+        const pending = saves.current.get(tab.path)
+        if (pending && !(await pending)) return false
+        const snapshot = documentSnapshot(tab.path, tab.content)
+        if (!snapshot.dirty && !tab.dirty) continue
+        const decision = await window.ide.editorDecision(
+          'close',
+          tab.path,
+          snapshot.content,
+          baselines.current.get(tab.path) ?? tab.draftBaseline ?? tab.content
+        )
+        if (decision === 0) {
+          if (!(await saveFile(tab.path))) return false
+        } else if (decision === 1) discarded.set(tab.path, snapshot)
+        else return false
+      }
+      return tabsRef.current.every((t) => {
+        if (only && t.path !== only) return true
+        const discardedVersion = discarded.get(t.path)
+        return discardedVersion
+          ? documentMatches(t.path, discardedVersion)
+          : !t.dirty && !documentSnapshot(t.path).dirty
+      })
+    },
+    [saveFile]
+  )
+  useEffect(() => {
+    let closing = false
+    let approved = false
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (approved || !tabsRef.current.some((t) => t.dirty || documentSnapshot(t.path).dirty))
+        return
+      event.preventDefault()
+      event.returnValue = false
+      if (closing) return
+      closing = true
+      void prepareClose().then((ok) => {
+        closing = false
+        if (ok) {
+          approved = true
+          window.close()
+        }
+      })
+    }
+    window.addEventListener('beforeunload', beforeUnload)
+    return () => window.removeEventListener('beforeunload', beforeUnload)
+  }, [prepareClose])
   const loadWorkspace = useCallback(
-    async (record: WorkspaceRecord) => {
+    async (record: WorkspaceRecord, approved = false) => {
+      if (!approved && !(await prepareClose())) return
       const generation = ++workspaceGeneration.current
       fileSelection.current++
       const opened = await window.ide.openWorkspaceById(record.id)
@@ -142,6 +299,7 @@ export function useWorkspace({
       void refreshSkills()
     },
     [
+      prepareClose,
       refreshSettings,
       refreshModels,
       refreshChats,
@@ -164,22 +322,25 @@ export function useWorkspace({
 
   const linkFolder = useCallback(
     async (name?: string) => {
+      if (!(await prepareClose())) return
       const record = await window.ide.linkWorkspace(name || undefined)
-      if (record) await loadWorkspace(record)
+      if (record) await loadWorkspace(record, true)
     },
-    [loadWorkspace]
+    [loadWorkspace, prepareClose]
   )
 
   const createWorkspace = useCallback(
     async (name: string) => {
+      if (!(await prepareClose())) return
       const record = await window.ide.createWorkspace(name)
-      if (record) await loadWorkspace(record)
+      if (record) await loadWorkspace(record, true)
     },
-    [loadWorkspace]
+    [loadWorkspace, prepareClose]
   )
 
   const removeWorkspace = useCallback(
     async (id: string) => {
+      if (activeWorkspace?.id === id && !(await prepareClose())) return
       const state = await window.ide.removeWorkspace(id)
       setWorkspaces(state.workspaces)
       if (activeWorkspace?.id === id) {
@@ -190,10 +351,10 @@ export function useWorkspace({
         setThreads([])
         setActiveThread(null)
         const next = state.workspaces[0]
-        if (next) await loadWorkspace(next)
+        if (next) await loadWorkspace(next, true)
       }
     },
-    [activeWorkspace?.id, loadWorkspace, setThreads, setActiveThread, setTabs]
+    [activeWorkspace?.id, prepareClose, loadWorkspace, setThreads, setActiveThread, setTabs]
   )
 
   const openFile = useCallback(
@@ -207,7 +368,18 @@ export function useWorkspace({
         showRightPanel('editor')
         return
       }
-      const file = await window.ide.readFile(path)
+      const file = await window.ide.readFile(path).catch(async(error) => {
+        if(generation!==workspaceGeneration.current || selection!==fileSelection.current)return null
+        if(/binary or UTF-16|unsupported encoding/i.test(String(error))){
+          if(window.confirm(String(error)+'\nView a read-only preview?'))
+            await window.ide.previewFileBytes(path).catch(err=>window.alert(String(err)))
+        } else window.alert(String(error))
+        return null
+      })
+      if (!file) {
+        if (existing) setActiveFile(null)
+        return
+      }
       if (generation !== workspaceGeneration.current) return
       if (existing && !tabsRef.current.some((tab) => tab.path === path)) return
       const loaded = { ...file, dirty: false, loaded: true }
@@ -277,16 +449,6 @@ export function useWorkspace({
     return () => window.removeEventListener('eris:goto', onGoto)
   }, [openFile, resolveWorkspacePath])
 
-  const saveActive = useCallback(async () => {
-    const selected = tabsRef.current.find((t) => t.path === activeFile)
-    const tab = selected ? snapshotTab(selected) : null
-    if (!tab || tab.loaded === false) return
-    await window.ide.writeFile(tab.path, tab.content)
-    setTabs((prev) =>
-      prev.map((t) => (t.path === tab.path ? { ...t, content: tab.content, dirty: false } : t))
-    )
-  }, [activeFile, setTabs])
-
   useEffect(() => {
     if (!workspacePath) return
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -301,6 +463,26 @@ export function useWorkspace({
         const changes = [...pending]
         pending.clear()
         try {
+          for (const tab of tabsRef.current) {
+            const name = tab.path.replace(/\\/g, '/')
+            if (
+              tab.loaded === false ||
+              tab.dirty ||
+              !changes.some((c) => name === c || name.endsWith('/' + c))
+            )
+              continue
+            const snapshot = documentSnapshot(tab.path, tab.content)
+            if (snapshot.dirty || snapshot.content !== tab.content) continue
+            const file = await window.ide.readFile(tab.path).catch(() => null)
+            if (file && current === revision && file.content !== tab.content)
+              setTabs((prev) =>
+                prev.map((t) =>
+                  t === tab && documentMatches(t.path, snapshot)
+                    ? { ...t, content: file.content }
+                    : t
+                )
+              )
+          }
           const previous = treeRef.current
           if (changes.some((changed) => !changed.includes('/'))) {
             const result = await window.ide.listTree(workspacePath, 0)
@@ -374,6 +556,7 @@ export function useWorkspace({
     removeWorkspace,
     openFile,
     resolveWorkspacePath,
+    prepareClose,
     saveActive
   }
 }

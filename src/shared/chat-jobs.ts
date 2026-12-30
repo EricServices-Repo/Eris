@@ -7,8 +7,17 @@ export type ChatJobEvent = {
   payload: Record<string, unknown>
 }
 
-export type ChatActivity = Pick<ChatJobSnapshot,
-  'id' | 'threadId' | 'goal' | 'status' | 'statusText' | 'updatedAt'> & { pending: number }
+export type ChatActivity = Pick<
+  ChatJobSnapshot,
+  'id' | 'threadId' | 'goal' | 'status' | 'statusText' | 'updatedAt'
+> & {
+  pending: number
+  model?: string | null
+  startedAt?: string
+  workspacePath?: string | null
+  blocker?: string | null
+  queue?: number
+}
 
 export type ChatJobSnapshot = {
   id: string
@@ -46,6 +55,8 @@ export type ChatJobSnapshot = {
       kind: 'run' | 'push' | 'mcp'
       command: string
       toolName?: string
+      root?: string
+      policy?: string
       canAlwaysAllow?: boolean
     }>
     questions: Array<{

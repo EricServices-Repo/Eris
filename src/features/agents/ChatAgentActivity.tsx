@@ -1,22 +1,47 @@
+import type { BackgroundJob } from '@/shared/background-agents'
 import { TaskTimelineView } from '../chat/TaskTimeline'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { TaskContract } from '@/shared/task-contract'
 import type { ChatActivity, ChatJobSnapshot } from '@/shared/chat-jobs'
 
 const text = (value: unknown) => (typeof value === 'string' ? value : '')
 
 /** Main-process activity survives panel switches and renderer reconnection. */
-export function ChatAgentActivity({ onOpen }: { onOpen?: (id: string) => void }) {
+export function ChatAgentActivity({
+  onOpen,
+  background = []
+}: {
+  onOpen?: (id: string) => void
+  background?: BackgroundJob[]
+}) {
   const [sessions, setSessions] = useState<ChatActivity[]>([])
   const [job, setJob] = useState<ChatJobSnapshot | null>(null)
+  const [frame, setFrame] =
+    useState<Awaited<ReturnType<typeof window.ide.inspectTaskPreview>>>(null)
+  const previewRevision = useRef(0)
+  useEffect(() => {
+    previewRevision.current++
+    setFrame(null)
+  }, [job?.id, job?.status])
   const [error, setError] = useState('')
+  const inspect = async (id: string, paused?: boolean) => {
+    const revision = ++previewRevision.current
+    try {
+      const result = await window.ide.inspectTaskPreview(id, paused)
+      if (revision === previewRevision.current) setFrame(result)
+    } catch {
+      if (revision === previewRevision.current)
+        setError('Preview unavailable. Refresh to confirm control.')
+    }
+  }
   useEffect(() => {
     let disposed = false
     let timer: ReturnType<typeof setTimeout>
     const refresh = async () => {
       try {
         const [next, activity] = await Promise.all([
-          window.ide.getLatestChatJob(), window.ide.listChatActivity()
+          window.ide.getLatestChatJob(),
+          window.ide.listChatActivity()
         ])
         if (!disposed) {
           setSessions(activity)
@@ -39,6 +64,42 @@ export function ChatAgentActivity({ onOpen }: { onOpen?: (id: string) => void })
     .slice()
     .reverse()
     .find((event) => event.channel === 'chat:routed')?.payload
+  const decision = route?.decision as
+    | {
+        policy: string
+        basis: string
+        context?: number
+        candidates: { model: string; locality: string; eligible: boolean; reason: string }[]
+      }
+    | undefined
+  const browser = (job?.events ?? []).flatMap((event) => {
+    const tool = event.payload.tool as { name?: string; status?: string } | undefined
+    return event.channel === 'chat:tool' && tool?.name?.startsWith('browser_')
+      ? [{ id: event.sequence, at: event.at, name: tool.name, status: tool.status }]
+      : []
+  })
+  const tasks = [
+    ...sessions.map((s) => ({ ...s, background: false })),
+    ...background.map((j) => ({
+      id: j.id,
+      goal: j.goal,
+      model: j.model,
+      startedAt: j.startedAt || j.createdAt,
+      updatedAt: j.updatedAt,
+      workspacePath: j.worktreePath || j.workspacePath,
+      blocker: j.waitReason,
+      queue: undefined,
+      pending: j.waitReason === 'approval' || j.waitReason === 'question' ? 1 : 0,
+      status: j.status,
+      statusText: j.liveStatus,
+      threadId: j.sourceThreadId,
+      background: true
+    }))
+  ].sort(
+    (a, b) =>
+      Number(['queued', 'running'].includes(b.status)) -
+        Number(['queued', 'running'].includes(a.status)) || b.updatedAt.localeCompare(a.updatedAt)
+  )
   const task = route?.task as TaskContract | undefined
   const plan =
     route?.executionPlan && typeof route.executionPlan === 'object'
@@ -57,23 +118,56 @@ export function ChatAgentActivity({ onOpen }: { onOpen?: (id: string) => void })
   }
   return (
     <section className="agent-chat-activity" aria-label="Latest chat activity">
-      {sessions.length > 0 && (
-        <details open={sessions.some((item) => item.status === 'running' || item.status === 'queued')}>
-          <summary>Chat sessions ({sessions.length})</summary>
-          {sessions.map((item) => (
-            <article key={item.id} className="agent-session">
+      {tasks.length > 0 && (
+        <details open={tasks.some((item) => item.status === 'running' || item.status === 'queued')}>
+          <summary>Tasks ({tasks.length})</summary>
+          {tasks.map((item) => (
+            <article key={String(item.background) + item.id} className="agent-session">
               <div className="agent-section-heading">
-                <strong>{item.status}</strong>
+                <strong>
+                  {item.background ? 'Job' : 'Chat'} · {item.status}
+                </strong>
+                <code>{item.id.slice(0, 8)}</code>
                 {item.threadId && onOpen && (
-                  <button type="button" onClick={() => onOpen(item.threadId!)}>Open</button>
+                  <button type="button" onClick={() => onOpen(item.threadId!)}>
+                    Open
+                  </button>
                 )}
                 {item.pending > 0 && <span>{item.pending} awaiting input</span>}
                 {(item.status === 'running' || item.status === 'queued') && (
-                  <button type="button" onClick={() => void window.ide.stopChat(item.id)
-                    .catch(() => setError('Could not stop this chat.'))}>Stop</button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void (
+                        item.background
+                          ? window.ide.stopBackgroundJob(item.id)
+                          : window.ide.stopChat(item.id)
+                      ).catch(() => setError('Could not stop this chat.'))
+                    }
+                  >
+                    Stop
+                  </button>
                 )}
               </div>
               <p className="agent-current-goal">{item.goal}</p>
+              <small>
+                {item.model || 'Routing'} · {item.workspacePath || 'No checkout'}
+                {item.startedAt &&
+                  ' · ' +
+                    Math.max(
+                      0,
+                      Math.round(
+                        ((['running', 'queued'].includes(item.status)
+                          ? Date.now()
+                          : Date.parse(item.updatedAt)) -
+                          Date.parse(item.startedAt)) /
+                          1000
+                      )
+                    ) +
+                    ' s'}
+                {item.queue != null && ' · Queue ' + item.queue}
+                {item.blocker && ' · Waiting for ' + item.blocker}
+              </small>
               {item.statusText && <small>{item.statusText}</small>}
             </article>
           ))}
@@ -118,6 +212,59 @@ export function ChatAgentActivity({ onOpen }: { onOpen?: (id: string) => void })
             </div>
           </dl>
           <TaskTimelineView job={job} />
+          {browser.length > 0 && (
+            <details open>
+              <summary>Preview activity ({browser.length})</summary>
+              {job.status === 'running' && (
+                <button className="btn" type="button" onClick={() => void inspect(job.id)}>
+                  Refresh local frame
+                </button>
+              )}
+              {frame && (
+                <figure>
+                  <img
+                    src={frame.image}
+                    style={{ maxWidth: '100%' }}
+                    alt="Task preview at last refresh"
+                  />
+                  <figcaption>
+                    {frame.url} · {frame.errors} console errors ·{' '}
+                    {frame.paused ? 'User control' : 'Agent control'}
+                  </figcaption>
+                  {job.status === 'running' && (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => void inspect(job.id, !frame.paused)}
+                    >
+                      {frame.paused ? 'Return control to agent' : 'Take over preview'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      previewRevision.current++
+                      setFrame(null)
+                    }}
+                  >
+                    Hide frame
+                  </button>
+                  <details>
+                    <summary>Recent console and requests</summary>
+                    <pre>{frame.consoleLines.join('\n')}</pre>
+                    <pre>{frame.network.join('\n')}</pre>
+                  </details>
+                </figure>
+              )}
+              <ol>
+                {browser.map((action) => (
+                  <li key={action.id}>
+                    {new Date(action.at).toLocaleTimeString()} · {action.name} · {action.status}
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
           <details>
             <summary>Internal diagnostics</summary>
             <p>{job.statusText}</p>
@@ -126,6 +273,23 @@ export function ChatAgentActivity({ onOpen }: { onOpen?: (id: string) => void })
             <details className="agent-evidence">
               <summary>Routing decision</summary>
               <p>{text(route.reason)}</p>
+              {decision && (
+                <p>
+                  {decision.policy} · {decision.basis}
+                  {decision.context && ' · Resident window ' + decision.context + ' tokens'}
+                </p>
+              )}
+              {job.timeline && (
+                <p>
+                  Queue {job.timeline.queueWaitMs ?? '—'} ms · Load {job.timeline.loadingMs} ms ·
+                  First chunk {job.timeline.dispatchToFirstChunkMs ?? '—'} ms
+                </p>
+              )}
+              {decision?.candidates.map((c) => (
+                <p key={c.model}>
+                  {c.model} · {c.locality} · {c.eligible ? 'Eligible' : 'Excluded'} · {c.reason}
+                </p>
+              ))}
             </details>
           )}
           {steps.length > 0 && (

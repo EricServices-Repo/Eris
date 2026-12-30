@@ -77,6 +77,7 @@ import {
 } from '../services/background-agents'
 import { setDiagnosticsPaused } from '../services/diagnostics'
 import { findAgent } from '../services/agents'
+import { loadedModelFacts as routeAllocation } from '../services/model-runtime'
 import { appState } from '../app-state'
 import { getSecret, abortAllCompletes } from './shared'
 import { addWorkspaceAllowedCommand, workspaceAllowedCommands } from '../services/workspace-trust'
@@ -507,7 +508,22 @@ export function registerChatStreamIpc(): void {
             executionPlan: turnPlan.executionPlan,
             task: turnPlan.task,
             toolsModel: turnPlan.models.tools,
-            modelDetails: turnPlan.modelExecution?.candidates.find((candidate) => candidate.model === turnPlan.models.chat)?.capabilities,
+            decision: turnPlan.modelExecution && {
+              policy: turnPlan.modelExecution.policy,
+              basis: turnPlan.modelExecution.basis,
+              context: routeAllocation(turnPlan.models.chat)?.contextSize,
+              candidates: turnPlan.modelExecution.candidates
+                .slice(0, 32)
+                .map(({ model, locality, eligible, reason }) => ({
+                  model,
+                  locality,
+                  eligible,
+                  reason: reason.slice(0, 300)
+                }))
+            },
+            modelDetails: turnPlan.modelExecution?.candidates.find(
+              (candidate) => candidate.model === turnPlan.models.chat
+            )?.capabilities,
             modelSelection:
               turnPlan.modelExecution?.policy === 'fixed'
                 ? turnPlan.modelExecution.selection
@@ -879,8 +895,25 @@ export function registerChatStreamIpc(): void {
               approveCommand: async (kind, command) => {
                 const live = getResolvedSettings(workspacePath)
                 const workspaceAllowed = workspaceAllowedCommands(workspacePath)
-                if (!commandNeedsApproval(live, kind, command, workspaceAllowed, workspacePath))
+                const policy = live.agent.commandApproval
+                if (!commandNeedsApproval(live, kind, command, workspaceAllowed, workspacePath)) {
+                  const normalized = normalizeCommand(command)
+                  const reason =
+                    policy === 'auto'
+                      ? 'automatic'
+                      : workspaceAllowed.includes(normalized)
+                        ? 'workspace grant'
+                        : live.agent.allowedCommands.includes(normalized)
+                          ? 'user grant'
+                          : 'inspection'
+                  appendTaskEvent(requestId, 'command-policy', {
+                    policy,
+                    kind,
+                    reason,
+                    root: workspacePath
+                  })
                   return true
+                }
                 flushStreamChunks()
                 publish('chat:phase', {
                   requestId,
@@ -893,8 +926,15 @@ export function registerChatStreamIpc(): void {
                   requestId,
                   kind,
                   command,
-                  controller.signal
+                  controller.signal,
+                  { canAlwaysAllow: policy !== 'strict', root: workspacePath ?? undefined, policy }
                 )
+                appendTaskEvent(requestId, 'command-policy', {
+                  policy,
+                  kind,
+                  decision,
+                  root: workspacePath
+                })
                 publish('chat:phase', {
                   requestId,
                   phase: 'integrating',
@@ -1395,6 +1435,22 @@ export function registerChatStreamIpc(): void {
       pending: pendingCommandApprovals(job.id, event.sender).length +
         pendingUserQuestions(job.id, event.sender).length
     }))
+  })
+  ipcMain.handle('chat:preview', async (event, id: string, paused?: boolean) => {
+    const job = getChatJob(id)
+    if (
+      !job ||
+      job.status !== 'running' ||
+      appState.currentWorkspace !== job.workspacePath ||
+      event.sender !== appState.mainWindow?.webContents ||
+      event.senderFrame !== event.sender.mainFrame
+    )
+      return null
+    const { inspectTaskPreview } = await import('../services/agent-browser')
+    const frame = await inspectTaskPreview('chat:' + id, paused)
+    return appState.currentWorkspace === job.workspacePath && getChatJob(id)?.status === 'running'
+      ? frame
+      : null
   })
   ipcMain.handle('chat:jobLatest', async (event, threadId?: string | null) => {
     if (appState.mainWindow && event.sender !== appState.mainWindow.webContents) return null

@@ -1,3 +1,4 @@
+import { mapWithLimit, collectReview } from './read-batch'
 import { rankProviderChunks } from '../embeddings'
 import { contextMemoryStore, sensitive as sensitiveEmbeddingInput } from '../context-memory-store'
 import { modelDestination as embeddingDestination } from '../model-destination'
@@ -48,6 +49,16 @@ import {
 } from '../chat-router'
 import { callMcpTool, isMcpToolName, listMcpTools, syncMcpRuntime } from '../mcp-runtime'
 import { workspaceGlob, workspaceGrep } from '../workspace-search'
+import { workspaceRequest } from '../workspace-worker-client'
+
+const scanText = (root: string, pattern: string, opts: { glob?: string }) =>
+  process.type === 'browser' && !activeDiagnosticsScope()
+    ? workspaceRequest({ type: 'grep', root, pattern, glob: opts.glob })
+    : workspaceGrep(root, pattern, opts)
+const scanNames = (root: string, pattern: string) =>
+  process.type === 'browser' && !activeDiagnosticsScope()
+    ? workspaceRequest({ type: 'glob', root, pattern })
+    : workspaceGlob(root, pattern)
 import { inspectWorkspace } from '../workspace-intelligence'
 import { findReferences, findSymbols, relatedFiles } from '../code-index'
 import {
@@ -56,7 +67,7 @@ import {
   getWorkspaceContext,
   setContextSummary
 } from '../workspace-context'
-import { runVerify } from '../verify'
+import { verifyAgentWork } from './verification'
 import { artifactProblem, requiresRequestedCodeVerification, syntaxCheckable } from './requested-files'
 import type { OpenAIToolDef } from '../chat-runtime'
 import {
@@ -331,7 +342,7 @@ async function executeParallelReadTool(
       case 'grep': {
         if (!workspacePath) return { ok: false, detail: 'No workspace is open', mutated: false }
         const query = argString(call.args, 'pattern') || argString(call.args, 'query')
-        const result = await workspaceGrep(workspacePath, query, {
+        const result = await scanText(workspacePath, query, {
           glob: argString(call.args, 'glob') || undefined
         })
         return { ok: result.ok, detail: result.detail, mutated: false }
@@ -381,25 +392,6 @@ async function executeParallelReadTool(
       path: argString(call.args, 'path') || undefined
     }
   }
-}
-
-async function mapWithLimit<T, R>(
-  items: T[],
-  limit: number,
-  run: (item: T, index: number) => Promise<R>
-): Promise<R[]> {
-  const out = new Array<R>(items.length)
-  let next = 0
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, async () => {
-      for (;;) {
-        const index = next++
-        if (index >= items.length) return
-        out[index] = await run(items[index]!, index)
-      }
-    })
-  )
-  return out
 }
 
 export async function* runAgentWithWorkspaceTools(
@@ -826,12 +818,24 @@ async function* runAgentInternal(options: {
     const allocation = options.settings.agent.retainLocalSequence && source && chatModel.startsWith('local:')
       ? loadedModelFacts(chatModel) : null
     const sequenceScope = source ? memoryKey(source.root, source.threadId) : undefined
-    const lease = allocation && sequenceScope && options.jobId && !activeDiagnosticsScope()
-      ? retainedSequence.begin(sequenceScope,
-          JSON.stringify([chatModel, allocation.contextSize, 'chat-v2', options.settings.agent.contextMemory,
-            contextMemoryStore.revocationToken(sequenceScope), task.scope.projectRoot, plan.modelExecution?.policy]),
-          askMessages.slice(0, -1), releaseLocalChatSession)
-      : undefined
+    const lease =
+      allocation && sequenceScope && options.jobId && !activeDiagnosticsScope()
+        ? retainedSequence.begin(
+            sequenceScope,
+            JSON.stringify([
+              chatModel,
+              allocation.contextSize,
+              'chat-v2',
+              options.settings.agent.contextMemory,
+              contextMemoryStore.revocationToken(sequenceScope),
+              task.scope.projectRoot,
+              plan.modelExecution?.policy
+            ]),
+            askMessages.slice(0, -1),
+            releaseLocalChatSession,
+            options.settings.agent.retainSecondSequence ? allocation.sequences : 1
+          )
+        : undefined
     if (!lease) retainedSequence.invalidate()
     const askSessionKey = lease?.key ?? (
       isNativeGgufRef(chatModel) && options.jobId ? 'gguf:' + options.jobId : undefined
@@ -1113,7 +1117,7 @@ async function* runAgentInternal(options: {
   let step = 0
   let verifyFailures = 0
   const serverOwner = options.jobId || task.taskId
-  const preview = new AgentBrowser()
+  const preview = new AgentBrowser(false, options.jobId ?? undefined)
   let lastPreview: PreviewCheckEvidence | undefined
   const runJournal = new RunJournal(
     {
@@ -3016,16 +3020,20 @@ async function* runAgentInternal(options: {
           yield { type: 'status', text: 'Final verify…' }
           await assertTaskReferences(task, options.settings, workerModel)
           reportChatActivity('verification', { source: 'verification', reason: 'Running final project checks' })
-          const finalVerify = await runVerify(executionRoot!, options.signal, {
-            preferTypecheck: false,
-            allowInstall: true,
-            approveInstall: options.approveCommand
+          const finalVerify = await verifyAgentWork(
+            executionRoot!,
+            options.signal,
+            true,
+            options.approveCommand
               ? (cmd) => whileUserDecides(() => options.approveCommand!('run', cmd))
-              : undefined
-          })
+              : undefined,
+            filesTouched,
+            options.settings.agent.verificationByRoot
+          )
           if (finalVerify.check) {
             checkSummary = projectCheckSummary(finalVerify.check)
-            yield { type: 'project-check', check: { ...finalVerify.check, taskRevision: task.revision } }
+            for (const check of finalVerify.checks ?? [finalVerify.check])
+              yield { type: 'project-check', check: { ...check, taskRevision: task.revision } }
           }
           appendToolObservation(
             workerMessages,
@@ -3353,6 +3361,391 @@ async function* runAgentInternal(options: {
       let inspectedSourceThisRound = false
       const parallelReadResults = new Map<number, ToolExecutionResult>()
       const parallelReadStartTimes = new Map<number, number>()
+      const delegate = async function* (
+        call: ToolCall,
+        parallel: boolean,
+        record: typeof recordDelegation
+      ): AsyncGenerator<AgentRunnerEvent, ToolExecutionResult, unknown> {
+        let result: ToolExecutionResult
+        const agentId = argString(call.args, 'agent_id') || argString(call.args, 'agentId')
+        const aliasProblem = conflictingAliases(call.args, [
+          ['agent_id', 'agentId'],
+          ['open_questions', 'openQuestions']
+        ])
+        const goal = argString(call.args, 'goal')
+        const summary = argString(call.args, 'summary') || goal
+        const claim = argString(call.args, 'claim') || undefined
+        const confidence =
+          typeof call.args.confidence === 'number' ? call.args.confidence : undefined
+        const files = Array.isArray(call.args.files)
+          ? call.args.files.map((f) => String(f)).filter(Boolean)
+          : undefined
+        const openQuestions = Array.isArray(call.args.open_questions)
+          ? call.args.open_questions.map((q) => String(q)).filter(Boolean)
+          : Array.isArray(call.args.openQuestions)
+            ? call.args.openQuestions.map((q) => String(q)).filter(Boolean)
+            : undefined
+        const constraints = Array.isArray(call.args.constraints)
+          ? call.args.constraints.map((item) => String(item).trim()).filter(Boolean)
+          : []
+        const runInBackground =
+          call.args.background === true ||
+          (call.args.background === undefined && asksForBackgroundRun(originalUserGoal))
+        const delegationDepth = options.delegationDepth ?? 0
+        const delegationFingerprint = createHash('sha256')
+          .update(`${agentId}\0${goal.trim().toLowerCase().replace(/\s+/g, ' ')}`)
+          .digest('hex')
+          .slice(0, 16)
+        const constraintProblem = handoffConstraintProblem([
+          ...new Set([...(task.inherited?.constraints ?? []), ...constraints])
+        ])
+        const parsedHandoff = parseHandoff({
+          task,
+          parentGoal: originalUserGoal,
+          goal,
+          summary,
+          constraints,
+          files,
+          openQuestions,
+          confidence,
+          fromAgentId: plan.agentId,
+          toAgentId: agentId
+        })
+        if (aliasProblem) {
+          result = { ok: false, detail: aliasProblem, mutated: false }
+        } else if (!agentId || !goal) {
+          result = {
+            ok: false,
+            detail: 'delegate_to_agent requires agent_id and goal',
+            mutated: false
+          }
+        } else if (constraintProblem) {
+          result = { ok: false, detail: constraintProblem, mutated: false }
+        } else if (!parsedHandoff.ok) {
+          result = { ok: false, detail: parsedHandoff.error, mutated: false }
+        } else if (options.allowDelegate === false) {
+          result = {
+            ok: false,
+            detail: 'A specialist does not delegate further. Finish the assigned goal yourself.',
+            mutated: false
+          }
+        } else if (!findAgent(workspacePath, agentId)?.enabled) {
+          result = {
+            ok: false,
+            detail: `Agent ${agentId} is unavailable or disabled. Choose an enabled specialist.`,
+            mutated: false
+          }
+        } else if (delegationDepth >= TASK_TREE_LIMITS.depth) {
+          result = {
+            ok: false,
+            detail: `Task budget exhausted (depth): agents may only delegate ${TASK_TREE_LIMITS.depth} levels deep. Finish the assigned goal yourself.`,
+            mutated: false
+          }
+        } else if (options.delegationAncestry?.includes(delegationFingerprint)) {
+          result = {
+            ok: false,
+            detail:
+              'Task budget exhausted (cycle): this agent already has this goal higher up the same task. Do the work yourself.',
+            mutated: false
+          }
+        } else if (options.jobId?.startsWith('chat:') && !runInBackground) {
+          const specialist = findAgent(workspacePath, agentId)
+          // The child is the specialist that was asked for, within its own tool
+          // ceiling. Routing the goal must not swap in an editor or force edits.
+          const specialistPlan = await planChatTurn({
+            workspacePath,
+            settings: options.settings,
+            context: {
+              text: goal,
+              selectedModel:
+                plan.modelExecution?.policy && plan.modelExecution.policy !== 'fixed'
+                  ? plan.modelExecution.policy
+                  : workerModel,
+              mode: 'agent',
+              manualAgentId: agentId,
+              skipModelRouter: true,
+              inheritedModels: {
+                primary: plan.models.primary || workerModel,
+                fast: plan.models.fast || plan.models.primary || workerModel
+              }
+            },
+            getSecret: options.getSecret,
+            signal: options.signal
+          })
+          const specialistCeiling = specialist?.tools ?? 'read'
+          // The assignment chooses intent. The specialist only limits capabilities.
+          specialistPlan.agentId = agentId
+          specialistPlan.agentName = specialist?.name || agentId
+          specialistPlan.toolPolicy = specialist
+            ? effectiveToolPolicy(specialist, specialistPlan.intent, 'agent')
+            : minCeiling(specialistPlan.toolPolicy, specialistCeiling)
+          // A general sub-agent (full tools) under a full-tools parent keeps the
+          // full level, so it can run commands and spawn its own sub-agents.
+          if (
+            specialist?.tools === 'full' &&
+            plan.toolPolicy === 'full' &&
+            specialistPlan.toolPolicy === 'edit' &&
+            delegationDepth + 1 < TASK_TREE_LIMITS.depth
+          )
+            specialistPlan.toolPolicy = 'full'
+          specialistPlan.requiresTools = specialistPlan.toolPolicy !== 'none'
+          specialistPlan.task = childTaskContract(
+            task,
+            specialistPlan,
+            goal,
+            workspacePath,
+            `${task.taskId}:${agentId}:${step}`,
+            constraints
+          )
+          specialistPlan.toolPolicy = intersectToolPolicy(specialistPlan.toolPolicy, task)
+          if (
+            parallel &&
+            (specialistPlan.toolPolicy !== 'read' || specialistPlan.task.authority.edit)
+          )
+            throw new Error('Review policy changed')
+          if (parallel)
+            specialistPlan.task.authority = {
+              tools: 'read',
+              edit: false,
+              execute: 'none',
+              externalEffects: false
+            }
+          const childModel = specialistPlan.models.tools
+          const delegationId = `${options.jobId}:${agentId}:${step}`
+          const runningDelegation = {
+            id: delegationId,
+            agentId,
+            agentName: specialist?.name || specialistPlan.agentName || agentId,
+            goal,
+            status: 'running' as const,
+            tools: [] as Array<{ name: string; path?: string; status: string }>,
+            result: '',
+            model: childModel
+          }
+          if (specialistPlan.error) {
+            // A pin the parent's policy forbids: refuse instead of quietly using another model.
+            yield {
+              type: 'delegation',
+              delegation: { ...runningDelegation, status: 'failed', result: specialistPlan.error }
+            }
+            result = { ok: false, detail: specialistPlan.error, mutated: false }
+          } else {
+            yield { type: 'delegation', delegation: runningDelegation }
+            yield {
+              type: 'thinking',
+              text: `\n\n— ${runningDelegation.agentName} working in this workspace…\n`
+            }
+            // Frees only the parent's KV cache for the child's context. The inherited
+            // model stays loaded, so a same-model child causes no reload.
+            releaseGgufSession()
+            let answer = ''
+            let specialistMutated = false
+            let specialistIncomplete = false
+            const specTools: Array<{ name: string; path?: string; status: string }> = []
+            try {
+              for await (const specEvt of runAgentWithWorkspaceTools({
+                workspacePath,
+                runBudget: budget,
+                maxEvaluationSteps: options.maxEvaluationSteps,
+                settings: options.settings,
+                model: specialistPlan.models.tools,
+                messages: handoffMessages(parsedHandoff.packet),
+                temperature: specialist?.temperature ?? options.temperature,
+                signal: options.signal,
+                getSecret: options.getSecret,
+                mode: 'agent',
+                turnPlan: specialistPlan,
+                approveCommand: parallel ? async () => false : options.approveCommand,
+                approveMcpTool: parallel ? async () => false : options.approveMcpTool,
+                askUser: parallel ? undefined : options.askUser,
+                userWait: options.userWait,
+                mcp: 'reuse',
+                jobId: `${options.jobId}:inline:${agentId}`,
+                // A sub-agent with the full tool policy may spawn its own sub-agents,
+                // inline or in the background, while the tree has depth left. Its
+                // task contract is derived from this one, so authority never widens.
+                allowDelegate: !parallel && delegationDepth + 1 < TASK_TREE_LIMITS.depth,
+                delegationDepth: delegationDepth + 1,
+                delegationAncestry: [...(options.delegationAncestry ?? []), delegationFingerprint],
+                onDelegate: options.onDelegate,
+                onAwaitChildren: options.onAwaitChildren
+              })) {
+                if (
+                  specEvt.type === 'thinking' ||
+                  specEvt.type === 'reasoning' ||
+                  specEvt.type === 'tool' ||
+                  specEvt.type === 'evidence' ||
+                  specEvt.type === 'diff' ||
+                  specEvt.type === 'status' ||
+                  specEvt.type === 'workspace-changed' ||
+                  specEvt.type === 'checkpoint' ||
+                  specEvt.type === 'terminal' ||
+                  // A sub-agent's own sub-agents appear in the chat as their own cards.
+                  specEvt.type === 'delegation'
+                ) {
+                  yield specEvt
+                }
+                if (specEvt.type === 'diff') {
+                  specialistMutated = true
+                  filesTouched.push(specEvt.diff.path)
+                  recordFileState(specEvt.diff.path, specEvt.diff.before)
+                  recordFileState(specEvt.diff.path, specEvt.diff.after)
+                  forgetWorkspaceRead(specEvt.diff.path)
+                  if (pathNeedsProjectVerify(specEvt.diff.path)) {
+                    codeMutated = true
+                    codeMutatedThisRound = true
+                    verifyPassedOnce = false
+                    workflow.invalidateVerification()
+                  }
+                }
+                if (specEvt.type === 'progress' && specEvt.incomplete) specialistIncomplete = true
+                if (specEvt.type === 'answer')
+                  answer = specEvt.replace ? specEvt.text : answer + specEvt.text
+                if (specEvt.type === 'tool' && specEvt.tool.status !== 'running') {
+                  specTools.push({
+                    name: specEvt.tool.name,
+                    path: specEvt.tool.path,
+                    status: specEvt.tool.status
+                  })
+                }
+              }
+              // A specialist claim with no tool evidence is a lead, not a fact.
+              const unverified = Boolean(answer.trim()) && specTools.length === 0
+              result = {
+                ok: !specialistIncomplete && Boolean(answer.trim()),
+                detail: [
+                  specialistIncomplete
+                    ? 'Specialist stopped before completing the assignment.'
+                    : '',
+                  unverified
+                    ? 'Unverified: the specialist cited no tool evidence. Check its claims against the source before relying on them.'
+                    : '',
+                  `Specialist: ${runningDelegation.agentName}. Workspace: current chat workspace.`,
+                  `Tool evidence: ${specTools.map((tool) => `${tool.name}${tool.path ? ` ${tool.path}` : ''}: ${tool.status}`).join('; ') || 'none'}`,
+                  answer.trim() ||
+                    'Specialist returned no answer; the assignment remains unresolved.'
+                ]
+                  .filter(Boolean)
+                  .join('\n'),
+                mutated: specialistMutated
+              }
+              record(
+                agentId,
+                goal,
+                !result.ok ? 'failed' : unverified ? 'unverified' : 'done',
+                specialistPlan.task
+              )
+              yield {
+                type: 'delegation',
+                delegation: {
+                  ...runningDelegation,
+                  status: result.ok ? 'done' : 'failed',
+                  tools: specTools.slice(-6),
+                  result: result.detail.slice(0, AGENT_HANDOFF_CHARS)
+                }
+              }
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err)
+              result = { ok: false, detail: message, mutated: specialistMutated }
+              record(
+                agentId,
+                goal,
+                options.signal?.aborted ? 'cancelled' : 'failed',
+                specialistPlan.task
+              )
+              yield {
+                type: 'delegation',
+                delegation: {
+                  ...runningDelegation,
+                  status: 'failed',
+                  tools: specTools.slice(-6),
+                  result: message.slice(0, AGENT_HANDOFF_CHARS)
+                }
+              }
+            }
+          }
+          if (!parallel) actionLog.push(`Delegated → ${agentId}: ${goal.slice(0, 80)}`)
+        } else if (!options.onDelegate) {
+          result = {
+            ok: false,
+            detail: 'Delegation is unavailable in this run context',
+            mutated: false
+          }
+        } else {
+          const delegated = await options.onDelegate({
+            agentId,
+            goal,
+            summary,
+            files,
+            openQuestions,
+            confidence,
+            claim,
+            handoff: parsedHandoff.packet
+          })
+          result = {
+            ok: delegated.ok,
+            detail: delegated.detail,
+            mutated: false
+          }
+          if (delegated.ok) {
+            yield {
+              type: 'adapt',
+              kind: 'delegate',
+              reason: `Delegated to ${agentId}: ${goal.slice(0, 120)}`,
+              agentId,
+              childJobId: delegated.childJobId
+            }
+            actionLog.push(`Delegated → ${agentId}: ${goal.slice(0, 80)}`)
+          }
+        }
+        return result
+      }
+      const reviewers = toolCalls.map(
+        (call) => argString(call.args, 'agent_id') || argString(call.args, 'agentId')
+      )
+      const concurrent =
+        options.jobId?.startsWith('chat:') &&
+        !isNativeGgufRef(workerModel) &&
+        options.settings.agent.maxConcurrentTasks >= 2 &&
+        toolCalls.length === 2 &&
+        new Set(reviewers).size === toolCalls.length &&
+        !asksForBackgroundRun(originalUserGoal) &&
+        toolCalls.every((call, index) => {
+          if (
+            call.name !== 'delegate_to_agent' ||
+            call.parseError ||
+            call.args.background ||
+            !visibleToolNamesThisStep.has(call.name) ||
+            !toolAllowedByPolicy(call.name, plan.toolPolicy)
+          )
+            return false
+          const contract = getToolContract(call.name)
+          const agent = findAgent(workspacePath, reviewers[index])
+          return (
+            agent?.enabled &&
+            agent.tools === 'read' &&
+            contract &&
+            validateToolArguments(call.args, contract.schema).ok &&
+            !gateway.authorize(workspacePath, call)
+          )
+        })
+      if (concurrent) {
+        await assertTaskReferences(task, options.settings, workerModel)
+        const started = Date.now()
+        const reviews = await mapWithLimit(toolCalls, 2, (call) =>
+          collectReview<AgentRunnerEvent, ToolExecutionResult, Parameters<typeof recordDelegation>>(
+            (record) => delegate(call, true, record)
+          )
+        )
+        throwIfAborted(options.signal)
+        await assertTaskReferences(task, options.settings, workerModel)
+        for (const [index, review] of reviews.entries()) {
+          for (const receipt of review.receipts) recordDelegation(...receipt)
+          for (const event of review.events) yield event
+          parallelReadStartTimes.set(index, started)
+          parallelReadResults.set(index, review.result)
+        }
+      }
       const canRunReadBatch =
         toolCalls.length > 1 &&
         toolCalls.every((call) => {
@@ -4076,11 +4469,11 @@ async function* runAgentInternal(options: {
           } else if (call.name === 'grep') {
             const pattern = argString(call.args, 'pattern') || argString(call.args, 'query')
             const glob = argString(call.args, 'glob') || undefined
-            const grepped = await workspaceGrep(workspacePath, pattern, { glob })
+            const grepped = await scanText(workspacePath, pattern, { glob })
             result = { ok: grepped.ok, detail: grepped.detail, mutated: false }
           } else if (call.name === 'glob') {
             const pattern = argString(call.args, 'pattern') || '**/*'
-            const globbed = workspaceGlob(workspacePath, pattern)
+            const globbed = await scanNames(workspacePath, pattern)
             result = { ok: globbed.ok, detail: globbed.detail, mutated: false }
           } else if (call.name === 'search_symbols') {
             const query = argString(call.args, 'query') || argString(call.args, 'pattern')
@@ -4342,329 +4735,7 @@ async function* runAgentInternal(options: {
               yield { type: 'status', text: `${plan.agentName} continuing…` }
             }
           } else if (call.name === 'delegate_to_agent') {
-            const agentId = argString(call.args, 'agent_id') || argString(call.args, 'agentId')
-            const aliasProblem = conflictingAliases(call.args, [
-              ['agent_id', 'agentId'],
-              ['open_questions', 'openQuestions']
-            ])
-            const goal = argString(call.args, 'goal')
-            const summary = argString(call.args, 'summary') || goal
-            const claim = argString(call.args, 'claim') || undefined
-            const confidence =
-              typeof call.args.confidence === 'number' ? call.args.confidence : undefined
-            const files = Array.isArray(call.args.files)
-              ? call.args.files.map((f) => String(f)).filter(Boolean)
-              : undefined
-            const openQuestions = Array.isArray(call.args.open_questions)
-              ? call.args.open_questions.map((q) => String(q)).filter(Boolean)
-              : Array.isArray(call.args.openQuestions)
-                ? call.args.openQuestions.map((q) => String(q)).filter(Boolean)
-                : undefined
-            const constraints = Array.isArray(call.args.constraints)
-              ? call.args.constraints.map((item) => String(item).trim()).filter(Boolean)
-              : []
-            const runInBackground =
-              call.args.background === true ||
-              (call.args.background === undefined && asksForBackgroundRun(originalUserGoal))
-            const delegationDepth = options.delegationDepth ?? 0
-            const delegationFingerprint = createHash('sha256')
-              .update(`${agentId}\0${goal.trim().toLowerCase().replace(/\s+/g, ' ')}`)
-              .digest('hex')
-              .slice(0, 16)
-            const constraintProblem = handoffConstraintProblem([
-              ...new Set([...(task.inherited?.constraints ?? []), ...constraints])
-            ])
-            const parsedHandoff = parseHandoff({
-              task,
-              parentGoal: originalUserGoal,
-              goal,
-              summary,
-              constraints,
-              files,
-              openQuestions,
-              confidence,
-              fromAgentId: plan.agentId,
-              toAgentId: agentId
-            })
-            if (aliasProblem) {
-              result = { ok: false, detail: aliasProblem, mutated: false }
-            } else if (!agentId || !goal) {
-              result = {
-                ok: false,
-                detail: 'delegate_to_agent requires agent_id and goal',
-                mutated: false
-              }
-            } else if (constraintProblem) {
-              result = { ok: false, detail: constraintProblem, mutated: false }
-            } else if (!parsedHandoff.ok) {
-              result = { ok: false, detail: parsedHandoff.error, mutated: false }
-            } else if (options.allowDelegate === false) {
-              result = {
-                ok: false,
-                detail:
-                  'A specialist does not delegate further. Finish the assigned goal yourself.',
-                mutated: false
-              }
-            } else if (!findAgent(workspacePath, agentId)?.enabled) {
-              result = {
-                ok: false,
-                detail: `Agent ${agentId} is unavailable or disabled. Choose an enabled specialist.`,
-                mutated: false
-              }
-            } else if (delegationDepth >= TASK_TREE_LIMITS.depth) {
-              result = {
-                ok: false,
-                detail: `Task budget exhausted (depth): agents may only delegate ${TASK_TREE_LIMITS.depth} levels deep. Finish the assigned goal yourself.`,
-                mutated: false
-              }
-            } else if (options.delegationAncestry?.includes(delegationFingerprint)) {
-              result = {
-                ok: false,
-                detail:
-                  'Task budget exhausted (cycle): this agent already has this goal higher up the same task. Do the work yourself.',
-                mutated: false
-              }
-            } else if (options.jobId?.startsWith('chat:') && !runInBackground) {
-              const specialist = findAgent(workspacePath, agentId)
-              // The child is the specialist that was asked for, within its own tool
-              // ceiling. Routing the goal must not swap in an editor or force edits.
-              const specialistPlan = await planChatTurn({
-                workspacePath,
-                settings: options.settings,
-                context: {
-                  text: goal,
-                  selectedModel:
-                    plan.modelExecution?.policy && plan.modelExecution.policy !== 'fixed'
-                      ? plan.modelExecution.policy
-                      : workerModel,
-                  mode: 'agent',
-                  manualAgentId: agentId,
-                  skipModelRouter: true,
-                  inheritedModels: {
-                    primary: plan.models.primary || workerModel,
-                    fast: plan.models.fast || plan.models.primary || workerModel
-                  }
-                },
-                getSecret: options.getSecret,
-                signal: options.signal
-              })
-              const specialistCeiling = specialist?.tools ?? 'read'
-              // The assignment chooses intent. The specialist only limits capabilities.
-              specialistPlan.agentId = agentId
-              specialistPlan.agentName = specialist?.name || agentId
-              specialistPlan.toolPolicy = specialist
-                ? effectiveToolPolicy(specialist, specialistPlan.intent, 'agent')
-                : minCeiling(specialistPlan.toolPolicy, specialistCeiling)
-              // A general sub-agent (full tools) under a full-tools parent keeps the
-              // full level, so it can run commands and spawn its own sub-agents.
-              if (
-                specialist?.tools === 'full' &&
-                plan.toolPolicy === 'full' &&
-                specialistPlan.toolPolicy === 'edit' &&
-                delegationDepth + 1 < TASK_TREE_LIMITS.depth
-              )
-                specialistPlan.toolPolicy = 'full'
-              specialistPlan.requiresTools = specialistPlan.toolPolicy !== 'none'
-              specialistPlan.task = childTaskContract(
-                task,
-                specialistPlan,
-                goal,
-                workspacePath,
-                `${task.taskId}:${agentId}:${step}`,
-                constraints
-              )
-              specialistPlan.toolPolicy = intersectToolPolicy(specialistPlan.toolPolicy, task)
-              const childModel = specialistPlan.models.tools
-              const delegationId = `${options.jobId}:${agentId}:${step}`
-              const runningDelegation = {
-                id: delegationId,
-                agentId,
-                agentName: specialist?.name || specialistPlan.agentName || agentId,
-                goal,
-                status: 'running' as const,
-                tools: [] as Array<{ name: string; path?: string; status: string }>,
-                result: '',
-                model: childModel
-              }
-              if (specialistPlan.error) {
-                // A pin the parent's policy forbids: refuse instead of quietly using another model.
-                yield {
-                  type: 'delegation',
-                  delegation: { ...runningDelegation, status: 'failed', result: specialistPlan.error }
-                }
-                result = { ok: false, detail: specialistPlan.error, mutated: false }
-              } else {
-                yield { type: 'delegation', delegation: runningDelegation }
-                yield {
-                  type: 'thinking',
-                  text: `\n\n— ${runningDelegation.agentName} working in this workspace…\n`
-                }
-                // Frees only the parent's KV cache for the child's context. The inherited
-                // model stays loaded, so a same-model child causes no reload.
-                releaseGgufSession()
-                let answer = ''
-                let specialistMutated = false
-                let specialistIncomplete = false
-                const specTools: Array<{ name: string; path?: string; status: string }> = []
-                try {
-                  for await (const specEvt of runAgentWithWorkspaceTools({
-                    workspacePath,
-                    runBudget: budget,
-                    maxEvaluationSteps: options.maxEvaluationSteps,
-                    settings: options.settings,
-                    model: specialistPlan.models.tools,
-                    messages: handoffMessages(parsedHandoff.packet),
-                    temperature: specialist?.temperature ?? options.temperature,
-                    signal: options.signal,
-                    getSecret: options.getSecret,
-                    mode: 'agent',
-                    turnPlan: specialistPlan,
-                    approveCommand: options.approveCommand,
-                    approveMcpTool: options.approveMcpTool,
-                    askUser: options.askUser,
-                    userWait: options.userWait,
-                    mcp: 'reuse',
-                    jobId: `${options.jobId}:inline:${agentId}`,
-                    // A sub-agent with the full tool policy may spawn its own sub-agents,
-                    // inline or in the background, while the tree has depth left. Its
-                    // task contract is derived from this one, so authority never widens.
-                    allowDelegate: delegationDepth + 1 < TASK_TREE_LIMITS.depth,
-                    delegationDepth: delegationDepth + 1,
-                    delegationAncestry: [
-                      ...(options.delegationAncestry ?? []),
-                      delegationFingerprint
-                    ],
-                    onDelegate: options.onDelegate,
-                    onAwaitChildren: options.onAwaitChildren
-                  })) {
-                    if (
-                      specEvt.type === 'thinking' ||
-                      specEvt.type === 'reasoning' ||
-                      specEvt.type === 'tool' ||
-                      specEvt.type === 'evidence' ||
-                      specEvt.type === 'diff' ||
-                      specEvt.type === 'status' ||
-                      specEvt.type === 'workspace-changed' ||
-                      specEvt.type === 'checkpoint' ||
-                      specEvt.type === 'terminal' ||
-                      // A sub-agent's own sub-agents appear in the chat as their own cards.
-                      specEvt.type === 'delegation'
-                    ) {
-                      yield specEvt
-                    }
-                    if (specEvt.type === 'diff') {
-                      specialistMutated = true
-                      filesTouched.push(specEvt.diff.path)
-                      recordFileState(specEvt.diff.path, specEvt.diff.before)
-                      recordFileState(specEvt.diff.path, specEvt.diff.after)
-                      forgetWorkspaceRead(specEvt.diff.path)
-                      if (pathNeedsProjectVerify(specEvt.diff.path)) {
-                        codeMutated = true
-                        codeMutatedThisRound = true
-                        verifyPassedOnce = false
-                        workflow.invalidateVerification()
-                      }
-                    }
-                    if (specEvt.type === 'progress' && specEvt.incomplete) specialistIncomplete = true
-                    if (specEvt.type === 'answer')
-                      answer = specEvt.replace ? specEvt.text : answer + specEvt.text
-                    if (specEvt.type === 'tool' && specEvt.tool.status !== 'running') {
-                      specTools.push({
-                        name: specEvt.tool.name,
-                        path: specEvt.tool.path,
-                        status: specEvt.tool.status
-                      })
-                    }
-                  }
-                  // A specialist claim with no tool evidence is a lead, not a fact.
-                  const unverified = Boolean(answer.trim()) && specTools.length === 0
-                  result = {
-                    ok: !specialistIncomplete && Boolean(answer.trim()),
-                    detail: [
-                      specialistIncomplete
-                        ? 'Specialist stopped before completing the assignment.'
-                        : '',
-                      unverified
-                        ? 'Unverified: the specialist cited no tool evidence. Check its claims against the source before relying on them.'
-                        : '',
-                      `Specialist: ${runningDelegation.agentName}. Workspace: current chat workspace.`,
-                      `Tool evidence: ${specTools.map((tool) => `${tool.name}${tool.path ? ` ${tool.path}` : ''}: ${tool.status}`).join('; ') || 'none'}`,
-                      answer.trim() ||
-                        'Specialist returned no answer; the assignment remains unresolved.'
-                    ]
-                      .filter(Boolean)
-                      .join('\n'),
-                    mutated: specialistMutated
-                  }
-                  recordDelegation(
-                    agentId,
-                    goal,
-                    !result.ok ? 'failed' : unverified ? 'unverified' : 'done',
-                    specialistPlan.task
-                  )
-                  yield {
-                    type: 'delegation',
-                    delegation: {
-                      ...runningDelegation,
-                      status: result.ok ? 'done' : 'failed',
-                      tools: specTools.slice(-6),
-                      result: result.detail.slice(0, AGENT_HANDOFF_CHARS)
-                    }
-                  }
-                } catch (err) {
-                  const message = err instanceof Error ? err.message : String(err)
-                  result = { ok: false, detail: message, mutated: specialistMutated }
-                  recordDelegation(
-                    agentId,
-                    goal,
-                    options.signal?.aborted ? 'cancelled' : 'failed',
-                    specialistPlan.task
-                  )
-                  yield {
-                    type: 'delegation',
-                    delegation: {
-                      ...runningDelegation,
-                      status: 'failed',
-                      tools: specTools.slice(-6),
-                      result: message.slice(0, AGENT_HANDOFF_CHARS)
-                    }
-                  }
-                }
-              }
-              actionLog.push(`Delegated → ${agentId}: ${goal.slice(0, 80)}`)
-            } else if (!options.onDelegate) {
-              result = {
-                ok: false,
-                detail: 'Delegation is unavailable in this run context',
-                mutated: false
-              }
-            } else {
-              const delegated = await options.onDelegate({
-                agentId,
-                goal,
-                summary,
-                files,
-                openQuestions,
-                confidence,
-                claim,
-                handoff: parsedHandoff.packet
-              })
-              result = {
-                ok: delegated.ok,
-                detail: delegated.detail,
-                mutated: false
-              }
-              if (delegated.ok) {
-                yield {
-                  type: 'adapt',
-                  kind: 'delegate',
-                  reason: `Delegated to ${agentId}: ${goal.slice(0, 120)}`,
-                  agentId,
-                  childJobId: delegated.childJobId
-                }
-                actionLog.push(`Delegated → ${agentId}: ${goal.slice(0, 80)}`)
-              }
-            }
+            result = yield* delegate(call, false, recordDelegation)
           } else if (call.name === 'await_children') {
             if (!options.onAwaitChildren) {
               result = {
@@ -5217,10 +5288,16 @@ async function* runAgentInternal(options: {
           // Mid-loop: typecheck-first, never npm install (keeps agent moving).
           await assertTaskReferences(task, options.settings, workerModel)
           reportChatActivity('verification', { source: 'verification', reason: 'Running project checks' })
-          const verified = await runVerify(executionRoot!, options.signal, {
-            preferTypecheck: true,
-            allowInstall: false
-          })
+          const verified = await verifyAgentWork(
+            executionRoot!,
+            options.signal,
+            false,
+            options.approveCommand
+              ? (cmd) => whileUserDecides(() => options.approveCommand!('run', cmd))
+              : undefined,
+            filesTouched,
+            options.settings.agent.verificationByRoot
+          )
           throwIfAborted(options.signal)
           appendToolObservation(
             workerMessages,

@@ -15,6 +15,8 @@ export interface CommandApprovalRequest {
   kind: CommandApprovalKind
   command: string
   toolName?: string
+  root?: string
+  policy?: string
   canAlwaysAllow?: boolean
 }
 
@@ -111,6 +113,7 @@ export function commandNeedsApproval(
   workspacePath?: string | null
 ): boolean {
   if (!settings || settings.agent.commandApproval === 'auto') return false
+  if (settings.agent.commandApproval === 'strict') return true
   const norm = normalizeCommand(command)
   const allowed = [...settings.agent.allowedCommands, ...workspaceAllowed]
   if (allowed.some((c) => normalizeCommand(c) === norm)) return false
@@ -141,7 +144,7 @@ export function requestCommandApproval(
   kind: CommandApprovalKind,
   command: string,
   signal?: AbortSignal,
-  metadata: { toolName?: string; canAlwaysAllow?: boolean } = {}
+  metadata: { toolName?: string; canAlwaysAllow?: boolean; root?: string; policy?: string } = {}
 ): Promise<CommandApprovalDecision> {
   const approvalId = randomUUID()
   return new Promise((resolve) => {
@@ -191,7 +194,7 @@ export function resolveCommandApproval(
 ): boolean {
   const entry = pending.get(approvalId)
   if (!entry) return false
-  entry.done(decision)
+  entry.done(entry.request?.canAlwaysAllow === false && decision === 'always' ? 'deny' : decision)
   return true
 }
 

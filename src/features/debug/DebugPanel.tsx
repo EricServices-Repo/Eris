@@ -1,6 +1,6 @@
 import type { IdeApi } from '@/shared/api'
 import { NODE_DEBUG_CAPABILITIES } from '@/shared/ide-capabilities'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 type LaunchConfig = {
   id: string
@@ -48,6 +48,7 @@ export function DebugPanel({ open, workspacePath, activeFile, onClose, onOpenPat
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [caps, setCaps] = useState<Awaited<ReturnType<IdeApi['debugCapabilities']>> | null>(null)
+  const stopGeneration = useRef(0)
   const [variables, setVariables] = useState<Array<{ name: string; value: string }>>([])
   const [watch, setWatch] = useState('')
   const [watchResult, setWatchResult] = useState('')
@@ -78,8 +79,12 @@ export function DebugPanel({ open, workspacePath, activeFile, onClose, onOpenPat
   }, [open])
 
   useEffect(() => {
+    stopGeneration.current++
     setVariables([])
     setWatchResult('')
+  }, [state, workspacePath, open])
+
+  useEffect(() => {
     setFilters([])
   }, [state?.configId, state?.running])
 
@@ -194,12 +199,15 @@ export function DebugPanel({ open, workspacePath, activeFile, onClose, onOpenPat
           type="button"
           className="btn"
           disabled={!dapActive || !state?.paused}
-          onClick={() =>
+          onClick={() => {
+            const generation = stopGeneration.current
             void window.ide
               .debugVariables()
-              .then(setVariables)
+              .then((values) => {
+                if (generation === stopGeneration.current) setVariables(values)
+              })
               .catch((e) => setError(String(e)))
-          }
+          }}
         >
           Inspect variables
         </button>
@@ -219,12 +227,15 @@ export function DebugPanel({ open, workspacePath, activeFile, onClose, onOpenPat
           className="btn"
           title="Evaluation may execute code in the paused debuggee"
           disabled={!dapActive || !state?.paused || !watch.trim()}
-          onClick={() =>
+          onClick={() => {
+            const generation = stopGeneration.current
             void window.ide
               .debugEvaluate(watch)
-              .then(setWatchResult)
+              .then((value) => {
+                if (generation === stopGeneration.current) setWatchResult(value)
+              })
               .catch((e) => setError(String(e)))
-          }
+          }}
         >
           Evaluate watch
         </button>

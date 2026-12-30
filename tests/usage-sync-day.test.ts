@@ -72,3 +72,29 @@ describe('usage push day attribution', () => {
     expect(pendingUsageDeltas()).toEqual([])
   })
 })
+
+it('restores the same upload identity when a retry crosses a process restart', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const dir = mkdtempSync(join(tmpdir(), 'eris-usage-retry-'))
+  vi.stubEnv('ERIS_TEST_APPDATA', dir)
+  try {
+    vi.resetModules()
+    const initial = await import('../electron/main/services/usage-sync')
+    respond([0])
+    initial.queueUsageDelta({ requests: 1 }, new Date(2026, 10, 5))
+    await initial.flushUsageDelta()
+    vi.resetModules()
+    const restored = await import('../electron/main/services/usage-sync')
+    respond([200])
+    await restored.flushUsageDelta()
+    expect(posts).toHaveLength(2)
+    expect(posts[0]).toHaveProperty('eventId')
+    expect(posts[1]).toEqual(posts[0])
+    expect(restored.pendingUsageDeltas()).toEqual([])
+  } finally {
+    vi.unstubAllEnvs()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

@@ -28,3 +28,74 @@ test('only explicitly named platform exclusions permit skips and remain visible 
   results.testResults[0].assertionResults[1].status = 'todo'
   assert.equal(qualifyResults('/repo', ['tests/a.test.ts'], results, 0, [exemption]).pass, false)
 })
+
+import evidence from './acceptance-evidence.cjs'
+import dependencies from './dependency-inventory.cjs'
+import defaults from './operating-defaults.cjs'
+import { createHash } from 'node:crypto'
+
+test('operating guide matches the shipped profile defaults', () => defaults.check())
+test('installer acceptance requires the signed source and all independent checks', () => {
+  const digest = (value) => createHash('sha256').update(value).digest('hex')
+  const sourceSha = 'a'.repeat(40)
+  const fields = { sourceSha, platform: 'win', tag: 'v1.0.0' }
+  const installer = 'Eris.exe'
+  const sha256 = digest('installer')
+  const manifest = {
+    ...fields,
+    tagSha: sourceSha,
+    signing: 'signed',
+    assets: [
+      {
+        name: installer,
+        sha256,
+        signatureVerification: { passed: true, identitySha256: digest('identity') }
+      }
+    ]
+  }
+  const report = {
+    ...fields,
+    installer,
+    sha256,
+    checks: Object.fromEntries(
+      evidence.required.map((name) => {
+        const log = name + '.log'
+        return [name, { passed: true, log, sha256: digest(log) }]
+      })
+    )
+  }
+  const load = (name) => Buffer.from(name)
+  assert.equal(evidence.validate(manifest, report, load).report, report)
+  assert.throws(() => evidence.validate({ ...manifest, tagSha: 'f'.repeat(40) }, report, load))
+  assert.throws(() => evidence.validate(manifest, { ...report, sha256: digest('other') }, load))
+  assert.throws(() => evidence.validate(manifest, report, () => Buffer.from('tampered')))
+  assert.throws(() =>
+    evidence.validate(
+      manifest,
+      { ...report, checks: { ...report.checks, rollback: report.checks.upgrade } },
+      load
+    )
+  )
+  report.checks.staleFeed.passed = false
+  assert.throws(() => evidence.validate(manifest, report, load))
+})
+test('offline alert inventory matches only affected versions of a specific lockfile', () => {
+  const lock = dependencies.inventory(process.cwd())
+  const target = lock.packages.find((p) => p.scope === 'desktop-runtime')
+  assert.ok(target && lock.packages.some((p) => p.scope === 'retired-worker'))
+  const alert = {
+    number: 1,
+    state: 'open',
+    dependency: { package: { name: target.name }, manifest_path: '/' + target.file },
+    security_advisory: { ghsa_id: 'test-advisory' },
+    security_vulnerability: { vulnerable_version_range: '>= 0, <= ' + target.version }
+  }
+  const result = dependencies.inventory(process.cwd(), [
+    alert,
+    { ...alert, number: 2 },
+    { ...alert, number: 3, security_vulnerability: { vulnerable_version_range: '<0.0.0' } },
+    { ...alert, number: 4, state: 'fixed' }
+  ])
+  assert.deepEqual(result.review.find((row) => row.location === target.location).alerts, [1, 2])
+  assert.deepEqual(result.unresolved, [3])
+})

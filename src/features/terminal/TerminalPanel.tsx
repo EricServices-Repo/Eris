@@ -31,6 +31,22 @@ export function TerminalPanel({ open, workspacePath, notes, onClose }: Props) {
   const fitRef = useRef<FitAddon | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
+  const [name, setName] = useState('Shell 1')
+  const [sessions, setSessions] = useState<Array<{ name: string; pid: number }>>([])
+  useEffect(() => {
+    if (!open || !workspacePath) return
+    let active = true
+    const poll = () =>
+      void window.ide.ptyList().then((items) => {
+        if (active) setSessions(items)
+      })
+    poll()
+    const timer = setInterval(poll, 2000)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [open, workspacePath, ready, name])
 
   useEffect(() => {
     if (!open || !workspacePath || !hostRef.current) return
@@ -55,10 +71,11 @@ export function TerminalPanel({ open, workspacePath, notes, onClose }: Props) {
     termRef.current = term
     fitRef.current = fit
 
-    const offData = window.ide.onPtyData((data) => {
-      term.write(data)
+    const offData = window.ide.onPtyData((event) => {
+      if (event.name === name) term.write(event.data)
     })
-    const offExit = window.ide.onPtyExit(({ exitCode }) => {
+    const offExit = window.ide.onPtyExit(({ exitCode, name: ended }) => {
+      if (ended !== name) return
       term.writeln(`\r\n[process exited: ${exitCode}]`)
       setReady(false)
     })
@@ -66,19 +83,20 @@ export function TerminalPanel({ open, workspacePath, notes, onClose }: Props) {
     lastNoteIdRef.current = notesRef.current[notesRef.current.length - 1]?.id ?? 0
 
     const dataDisp = term.onData((data) => {
-      void window.ide.ptyWrite(data)
+      void window.ide.ptyWrite(data, name)
     })
 
     const boot = async () => {
       const cols = term.cols
       const rows = term.rows
-      const result = await window.ide.ptyEnsure({ cols, rows })
+      const result = await window.ide.ptyEnsure({ cols, rows, name, root: workspacePath })
       if (disposed) return
       if (!result.ok) {
         setError(result.error || 'Failed to start terminal')
         term.writeln(`\r\n${result.error || 'Failed to start terminal'}`)
         return
       }
+      if (result.history) term.write(result.history)
       setError(null)
       setReady(true)
       term.focus()
@@ -88,7 +106,7 @@ export function TerminalPanel({ open, workspacePath, notes, onClose }: Props) {
     const onResize = () => {
       try {
         fit.fit()
-        void window.ide.ptyResize({ cols: term.cols, rows: term.rows })
+        void window.ide.ptyResize({ name, cols: term.cols, rows: term.rows })
       } catch {
         // ignore
       }
@@ -107,7 +125,7 @@ export function TerminalPanel({ open, workspacePath, notes, onClose }: Props) {
       fitRef.current = null
       setReady(false)
     }
-  }, [open, workspacePath])
+  }, [open, workspacePath, name])
 
   useEffect(() => {
     const term = termRef.current
@@ -123,21 +141,71 @@ export function TerminalPanel({ open, workspacePath, notes, onClose }: Props) {
   return (
     <div className="terminal-panel terminal-panel-pty">
       <div className="terminal-bar">
-        <strong>Terminal</strong>
+        <select
+          aria-label="Terminal session"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        >
+          {!sessions.some((s) => s.name === name) && <option>{name}</option>}
+          {sessions.map((s) => (
+            <option value={s.name} key={s.name}>
+              {s.name} · PID {s.pid}
+            </option>
+          ))}
+        </select>
+        <button
+          className="btn"
+          type="button"
+          disabled={sessions.length >= 8}
+          onClick={() => {
+            for (let i = 1; i <= 8; i++) {
+              const next = 'Shell ' + i
+              if (next !== name && !sessions.some((s) => s.name === next)) {
+                setName(next)
+                break
+              }
+            }
+          }}
+        >
+          New shell
+        </button>
+        <button
+          className="btn"
+          type="button"
+          disabled={!ready}
+          onClick={async () => {
+            if (!window.confirm('Terminate ' + name + ' and its running process?')) return
+            await window.ide.ptyKill(name)
+            setReady(false)
+            const remaining = await window.ide.ptyList()
+            setSessions(remaining)
+            if (remaining.length) setName(remaining[0].name)
+            else onClose()
+          }}
+        >
+          Terminate
+        </button>
         {ready && <span className="thinking-status-inline">interactive</span>}
         {error && <span className="thinking-status-inline">{error}</span>}
         <div className="diff-actions">
           <button
             type="button"
             className="btn"
-            onClick={() => {
-              void window.ide.ptyKill()
-              if (workspacePath) {
-                void window.ide.ptyEnsure({
-                  cols: termRef.current?.cols ?? 80,
-                  rows: termRef.current?.rows ?? 24
-                })
-              }
+            disabled={!workspacePath}
+            onClick={async () => {
+              setReady(false)
+              const term = termRef.current
+              if (!term || !workspacePath) return
+              term.reset()
+              const result = await window.ide.ptyRestart(workspacePath, {
+                name,
+                cols: term.cols,
+                rows: term.rows
+              })
+              if (term !== termRef.current) return
+              setError(result.ok ? null : result.error || 'Restart failed')
+              setReady(result.ok)
+              if (result.ok) term.focus()
             }}
           >
             Restart

@@ -143,16 +143,21 @@ export const SettingsSchema = z.object({
      */
     fast: z.string().default('auto'),
     priority: z.array(z.string()).default([]),
-    capabilityProfiles: z.record(z.string(), z.object({
-      enabled: z.boolean().optional(),
-      tier: z.enum(['small', 'standard', 'strong', 'frontier']),
-      toolCalling: z.enum(['native', 'text', 'none']),
-      contextWindowMode: z.enum(['configured', 'model-maximum']).optional(),
-      contextWindow: z.number().int().min(512).max(MAX_CONTEXT_TOKENS),
-      reasoning: z.boolean().default(false),
-      vision: z.boolean().default(false),
-      costClass: z.enum(['free-local', 'low', 'high'])
-    })).default({}),
+    capabilityProfiles: z
+      .record(
+        z.string(),
+        z.object({
+          enabled: z.boolean().optional(),
+          tier: z.enum(['small', 'standard', 'strong', 'frontier']),
+          toolCalling: z.enum(['native', 'text', 'none']),
+          contextWindowMode: z.enum(['configured', 'model-maximum']).optional(),
+          contextWindow: z.number().int().min(512).max(MAX_CONTEXT_TOKENS),
+          reasoning: z.boolean().default(false),
+          vision: z.boolean().default(false),
+          costClass: z.enum(['free-local', 'low', 'high'])
+        })
+      )
+      .default({}),
     temperature: z.number().min(0).max(2),
     contextWindow: z.number().int().min(512).max(MAX_CONTEXT_TOKENS),
     connections: z.array(ModelConnectionSchema),
@@ -170,12 +175,14 @@ export const SettingsSchema = z.object({
     systemPrompt: z.string(),
     includeOpenFiles: z.boolean(),
     retainLocalSequence: z.boolean().default(false),
+    retainSecondSequence: z.boolean().default(false),
     maxConcurrentTasks: z.number().int().min(1).max(8).default(3),
     maxHistoryMessages: z.number().int().min(2).max(200),
     /** When true, agent file changes are kept automatically (no review required) */
     autoKeepDiffs: z.boolean(),
     /** ask = prompt before agent shell commands / pushes (safe commands skip); auto = never prompt */
-    commandApproval: z.enum(['ask', 'auto']),
+    commandApproval: z.enum(['ask', 'strict', 'auto']),
+    verificationByRoot: z.record(z.string(),z.array(z.enum(['node','go','rust','python'])).min(1).max(4)).optional(),
     /** Exact commands the user chose "Always allow" for (workspace scope) */
     allowedCommands: z.array(z.string()),
     /** Constrain local (GGUF) tool-call retries to valid JSON via a grammar. */
@@ -197,7 +204,10 @@ export const SettingsSchema = z.object({
       routerModel: z.string(),
       useLlmRouter: z.boolean(),
       fallbackAgentId: z.string().min(1),
-      profile: z.preprocess((value) => value === 'max' ? 'auto' : value, z.enum(['auto', 'local']).default('auto')),
+      profile: z.preprocess(
+        (value) => (value === 'max' ? 'auto' : value),
+        z.enum(['auto', 'local']).default('auto')
+      ),
       /**
        * Set only from the workspace layer (`.eris/settings.json` with
        * `models.defaultModel: "auto-local"` or `agent.routing.profile: "local"`).
@@ -275,6 +285,8 @@ export const SettingsSchema = z.object({
     lastSyncedAt: z.string(),
     /** When true, pull remote settings on login / Sync Now */
     syncEnabled: z.boolean(),
+    excludedProjects: z.array(z.string()).optional(),
+    excludedChats: z.array(z.string()).optional(),
     /**
      * Plan from www.ericservic.es (admin pulldown Free/Pro on the account).
      * Synced from profile.erisPlan on login /me.
@@ -297,7 +309,9 @@ export const SettingsSchema = z.object({
     inlineSuggest: z.boolean(),
     nextEdit: z.enum(['off', 'conservative', 'eager']).optional(),
     /** Empty follows chat selection. A separate completion target must stay on this device. */
-    completionModel: z.union([z.literal(''), z.string().startsWith('local:').min(7).max(512)]).optional(),
+    completionModel: z
+      .union([z.literal(''), z.string().startsWith('local:').min(7).max(512)])
+      .optional(),
     /** Font family for assistant chat replies (code fences stay monospace). */
     chatFont: z.enum(['sans', 'mono', 'serif']).default('mono')
   }),
