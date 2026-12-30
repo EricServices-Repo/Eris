@@ -246,7 +246,18 @@ jobs:
           RELEASE_SOURCE_SHA: ${{ needs.resolve-version.outputs.source_sha }}
           RELEASE_TAG_SHA: ${{ needs.resolve-version.outputs.tag_sha }}
           RELEASE_LOCK_SHA: ${{ needs.resolve-version.outputs.lock_sha }}
-        run: node scripts/release-source.cjs manifest release-assets
+        run: |
+          set -euo pipefail
+          tools=scripts
+          # Re-verify the unchanged v0.7.18 apps with the XML reader from the
+          # exact main workflow commit. Keep the tagged checkout and policy intact.
+          if [[ "$RELEASE_PLATFORM" == mac && "$RELEASE_TAG" == v0.7.18 &&
+                "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]; then
+            tools="$(mktemp -d)"
+            cp scripts/release-source.cjs "$tools/"
+            git show "$GITHUB_SHA:scripts/verify-distributable.cjs" > "$tools/verify-distributable.cjs"
+          fi
+          node "$tools/release-source.cjs" manifest release-assets
 
       - uses: actions/upload-artifact@v4
         with:

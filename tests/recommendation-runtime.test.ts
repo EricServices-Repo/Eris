@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { createRequire } from 'module'
+import { execFileSync } from 'child_process'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CredentialStore, type CredentialVault } from '../electron/main/services/credential-store'
 import { ForegroundTasks } from '../electron/main/services/foreground-tasks'
@@ -303,6 +304,18 @@ describe('release asset contract', () => {
 })
 
 describe('production signing policy', () => {
+  if (process.platform === 'darwin') it('reads the actual signed macOS entitlements as XML', () => {
+    const { verifyMacApp } = createRequire(import.meta.url)('../scripts/verify-distributable.cjs')
+    const binary = join(fixture(), 'probe')
+    execFileSync('clang', ['-x', 'c', '-', '-o', binary], { input: 'int main(void) { return 0; }' })
+    execFileSync('codesign', [
+      '--force', '--sign', '-', '--options', 'runtime', '--entitlements',
+      'resources/entitlements.mac.plist', binary
+    ])
+    expect(verifyMacApp(binary, 'ad-hoc')).toMatchObject({ status: 'ad-hoc', notarized: false })
+    execFileSync('codesign', ['--force', '--sign', '-', '--options', 'runtime', binary])
+    expect(() => verifyMacApp(binary, 'ad-hoc')).toThrow()
+  }, 30000)
   it('scopes both signing exceptions to the approved release tag', () => {
     const { releaseSigning } = createRequire(import.meta.url)('../scripts/release-source.cjs')
     expect(releaseSigning('win', 'v0.7.18')).toBe('unsigned')
