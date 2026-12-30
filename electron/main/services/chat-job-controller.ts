@@ -294,6 +294,48 @@ export function recordChatJobEvent(
   schedulePersist(job)
   return true
 }
+/** Persist the exact reply before crossing the job-file / SQLite boundary. */
+export async function stageChatReply(id: string, intent: NonNullable<ChatJobSnapshot['pendingReply']>) {
+  const job = jobs.get(id)
+  if (!job || !job.threadId || !active(job)) throw new Error('Chat task is no longer active')
+  job.pendingReply = structuredClone(intent)
+  // A job-file failure must not prevent the canonical transcript write.
+  await persistNow(job).catch(() => undefined)
+}
+
+export async function recoverChatReply(
+  snapshot: ChatJobSnapshot,
+  append: typeof import('./chats').appendChatMessage
+): Promise<ChatJobSnapshot> {
+  const job = jobs.get(snapshot.id)
+  const intent = job?.pendingReply
+  if (!job || !intent || !job.threadId || job.status !== 'stopped' ||
+      job.workspacePath !== snapshot.workspacePath || job.threadId !== snapshot.threadId)
+    return snapshot
+  const { reply, userSequence, userCreatedAt } = intent
+  try {
+    if (intent.version !== 1 || reply.id !== job.id + ':assistant' ||
+        reply.contextResult?.taskId !== job.id || reply.role !== 'assistant' ||
+        !Number.isSafeInteger(userSequence) || userSequence < 1 || !Number.isFinite(userCreatedAt))
+      throw new Error('Invalid reply journal')
+    const saved = await append(job.workspacePath, job.threadId, reply, undefined,
+      { sequence: userSequence, createdAt: userCreatedAt })
+    const canonical = saved.messages.find(m => m.id === reply.id && m.role === 'assistant')
+    if (!canonical) throw new Error('Reply is outside the current conversation')
+    if (job.pendingReply === intent) {
+      delete job.pendingReply
+      job.cursor = (job.cursor ?? job.events.at(-1)?.sequence ?? 0) + 1
+      job.events.push({ sequence: job.cursor, at: new Date().toISOString(), channel: 'chat:done',
+        payload: { requestId: job.id, aborted: true, reply: canonical } })
+      if (job.events.length > MAX_EVENTS) job.events.shift()
+      await persistNow(job, false)
+    }
+    return structuredClone(job)
+  } catch {
+    return { ...snapshot, persistenceError: 'The interrupted reply could not be restored. Check the conversation and local storage.' }
+  }
+}
+
 export function finishChatJob(id: string, status: ChatJobStatus): void {
   const job = jobs.get(id)
   if (!job) return
@@ -304,6 +346,7 @@ export function finishChatJob(id: string, status: ChatJobStatus): void {
     }
     return
   }
+  delete job.pendingReply
   job.status = status
   if (status !== 'running' && status !== 'queued')
     job.timeline = transitionTaskTimeline(id, job.timeline, {
@@ -340,7 +383,8 @@ function recovered(job: ChatJobSnapshot): ChatJobSnapshot {
       reason: 'Interrupted when the application closed; effects are not replayed'
     })
     job.updatedAt = new Date().toISOString()
-    persistLater(job)
+    // Reopening an older task must not replace the latest task indexes.
+    void persistNow(job, false).catch(() => undefined)
   }
   jobs.set(job.id, job)
   return structuredClone(job)
@@ -372,7 +416,7 @@ export function getLatestChatJob(
         ? threadPath(workspacePath, threadId)
         : latestPath()
     const value = JSON.parse(readFileSync(path, 'utf8'))
-    const job = value.status ? (value as ChatJobSnapshot) : getChatJob(value.id)
+    const job = getChatJob(value.id) ?? (value.status ? (value as ChatJobSnapshot) : null)
     if (!job || (!active(job) && Date.parse(job.updatedAt) < Date.now() - MAX_AGE_MS)) return null
     return match(job) ? (jobs.has(job.id) ? structuredClone(job) : recovered(job)) : null
   } catch {

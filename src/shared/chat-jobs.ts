@@ -13,6 +13,12 @@ export type ChatActivity = Pick<ChatJobSnapshot,
 export type ChatJobSnapshot = {
   id: string
   submissionDigest?: string
+  pendingReply?: {
+    version: 1
+    userSequence: number
+    userCreatedAt: number
+    reply: import('./settings-schema').ChatMessage
+  }
   cursor?: number
   streamSequence?: number
   persistenceError?: string

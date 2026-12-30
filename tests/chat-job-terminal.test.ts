@@ -11,7 +11,7 @@ import {
   markChatJobRunning,
   recordChatJobEvent
 } from '../electron/main/services/chat-job-controller'
-import { chatPublisher } from '../electron/main/services/chat-events'
+import { chatPublisher, replayChatJob } from '../electron/main/services/chat-events'
 
 /** What the renderer would receive. */
 function renderer() {
@@ -38,6 +38,18 @@ async function admitted() {
 }
 
 describe('terminal chat jobs stay terminal (#303)', () => {
+  it('marks replayed diffs as observations and hides the uncommitted reply', async () => {
+    const id = await admitted()
+    recordChatJobEvent(id, 'chat:diff', { requestId: id, diff: { checkpointId: 'c', opIndex: 1 } })
+    const { sent, target } = renderer()
+    replayChatJob({ ...getChatJob(id)!, pendingReply: { version: 1, userSequence: 1, userCreatedAt: 1,
+      reply: { id: id + ':assistant', role: 'assistant', content: 'unsaved', createdAt: 2 } } }, target())
+    expect(sent.find(([channel]) => channel === 'chat:diff')?.[1]).toMatchObject({ requestId: id, replayed: true })
+    expect(sent.find(([channel]) => channel === 'chat:job-snapshot')?.[1].job).not.toHaveProperty('pendingReply')
+    finishChatJob(id, 'stopped')
+    await flushChatJobs()
+  })
+
   it('keeps heartbeats transient while updating activity and rejects them after terminal state (#511)', async () => {
     const id = await admitted()
     const before = getChatJob(id)!

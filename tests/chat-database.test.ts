@@ -1,6 +1,6 @@
 import { archiveCandidates } from '../electron/main/services/context-archive-index'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -32,6 +32,65 @@ afterEach(() => {
 })
 
 describe('transactional chat storage', () => {
+  it.each([false, true])('recovers the full reply once after restart (already committed: %s)', async committed => {
+    vi.doMock('../electron/main/services/paths', () => ({ userDataRoot: () => dir }))
+    try {
+      vi.resetModules()
+      const host = await import('../electron/main/services/chat-job-controller')
+      const id = 'interrupted'
+      db = new ChatDatabase(dir)
+      db.save(thread(0))
+      const user = db.append('thread', { id: id + ':user', role: 'user', content: 'edit', createdAt: 1 }).messages[0]
+      const reply = {
+        id: id + ':assistant', role: 'assistant' as const, content: 'Edited', createdAt: 2,
+        contextResult: { taskId: id, terminal: 'done', projectRoot: '/repo', changedFiles: ['a.ts'] }
+      }
+      const anchor = { sequence: user.contextSequence!, createdAt: user.createdAt }
+      host.startChatJob({ id, workspacePath: '/repo', threadId: 'thread', goal: 'edit' }, false)
+      await host.stageChatReply(id, { version: 1, userSequence: anchor.sequence, userCreatedAt: 1, reply })
+      if (committed) db.append('thread', reply, undefined, anchor)
+      db.close()
+      db = new ChatDatabase(dir)
+      vi.resetModules()
+      const restarted = await import('../electron/main/services/chat-job-controller')
+      const job = restarted.getLatestChatJob('/repo', 'thread')!
+      expect(job.status).toBe('stopped')
+      const save = vi.fn<typeof import('../electron/main/services/chats').appendChatMessage>(
+        async (_workspace, thread, message, model, guard) => db!.append(thread, message, model, guard))
+      await restarted.recoverChatReply({ ...job, workspacePath: '/other' }, save)
+      expect(save).not.toHaveBeenCalled()
+      const restored = await restarted.recoverChatReply(job, save)
+      expect(restored.events.at(-1)?.payload.reply).toMatchObject(reply)
+      expect(restored.pendingReply).toBeUndefined()
+      await restarted.recoverChatReply(restored, save)
+      expect(save).toHaveBeenCalledTimes(1)
+      expect(db.get('thread')?.messages).toHaveLength(2)
+      await restarted.flushChatJobs()
+    } finally {
+      vi.doUnmock('../electron/main/services/paths')
+      vi.resetModules()
+    }
+  })
+
+  it.each(['edit', 'rewind', 'later turn', 'delete'])('rejects a stale reply after %s', change => {
+    db = new ChatDatabase(dir)
+    db.save(thread(0))
+    const user = { id: 'r:user', role: 'user' as const, content: 'prompt', createdAt: 1 }
+    const original = db.append('thread', user)
+    const anchor = { sequence: original.messages[0].contextSequence!, createdAt: 1 }
+    const reply = { id: 'r:assistant', role: 'assistant' as const, content: 'result', createdAt: 2,
+      contextResult: { taskId: 'r', terminal: 'done', projectRoot: null, changedFiles: [] } }
+    if (change === 'edit') db.save({ ...thread(0), messages: [{ ...user, content: 'new' }] })
+    if (change === 'later turn') db.append('thread', { ...user, id: 's:user' })
+    if (change === 'rewind') {
+      db.append('thread', reply, undefined, anchor)
+      db.save({ ...thread(0), messages: [user] })
+    }
+    if (change === 'delete') db.remove('thread')
+    expect(() => db!.append('thread', reply, undefined, anchor)).toThrow(/changed|not found/)
+    expect(db.get('thread')?.messages.some(m => m.id === reply.id)).toBeFalsy()
+  })
+
   it('appends atomically, updates the title/model, and deduplicates retried message IDs', () => {
     db = new ChatDatabase(dir)
     db.save({ ...thread(0), title: 'New chat' })

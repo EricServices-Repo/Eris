@@ -499,6 +499,7 @@ export interface IdeApi {
   onChatDiff: (
     cb: (data: {
       requestId: string
+      replayed?: boolean
       diff: {
         checkpointId: string
         opIndex: number

@@ -235,20 +235,12 @@ export function useChatSession({
               (message) => message.id === `${job.id}:assistant`
             )
           ) {
-            const saved = await window.ide.appendChatMessage(
-              job.threadId,
-              {
-                id: `${job.id}:assistant`,
-                role: 'assistant',
-                content: job.answer,
-                contextResult: { taskId: job.id, terminal: job.status, projectRoot: null, changedFiles: [] },
-                createdAt: Date.parse(job.updatedAt),
-                model: job.model ?? undefined
-              },
-              job.model ?? undefined,
-              job.workspacePath
-            )
-            if (!cancelled && activeThreadRef.current?.id === saved.id) {
+            // Only the host can commit a reply. A streamed answer lacks the
+            // terminal evidence and may already have been removed by a rewind.
+            const saved = await window.ide.getChat(job.threadId)
+            if (saved && !cancelled && activeThreadRef.current?.id === saved.id &&
+                !requestIdRef.current && lastRequestIdRef.current === lastIdAtLookup &&
+                saved.messages.some(message => message.id === job.id + ':assistant')) {
               const merged = mergeChatTail(activeThreadRef.current, saved)
               activeThreadRef.current = merged
               setActiveThread(merged)
@@ -310,27 +302,6 @@ export function useChatSession({
           }
         }
         setToolActivity([...restoredTools.values()])
-        for (const checkpointId of new Set(
-          [...restoredDiffs.values()].map((d) => d.checkpointId)
-        )) {
-          const receipts = await window.ide.checkpointReview(checkpointId).catch((error) => {
-            if (!cancelled && requestIdRef.current === job.id) setChatError(String(error))
-            return []
-          })
-          for (const [key, diff] of restoredDiffs) {
-            const receipt =
-              diff.checkpointId === checkpointId
-                ? receipts.find((r) => r.opIndex === diff.opIndex)
-                : undefined
-            if (receipt)
-              restoredDiffs.set(key, {
-                ...diff,
-                status: receipt.status === 'conflicted' ? 'pending' : receipt.status,
-                conflict: receipt.reason
-              })
-          }
-        }
-        if (cancelled || requestIdRef.current !== job.id) return
         setPendingDiffs([...restoredDiffs.values()])
         setActiveCheckpointId(restoredCheckpoint)
         setAnswerBuffer(stream.current.answer)
@@ -340,6 +311,25 @@ export function useChatSession({
           job.timeline ? taskPhaseLabels[job.timeline.current.phase] : job.statusText || 'Working…'
         )
         setStreaming(true)
+        // Install the snapshot before awaiting receipts. Live updates can now
+        // advance any field without an older snapshot replacing it afterwards.
+        for (const checkpointId of new Set([...restoredDiffs.values()].map(d => d.checkpointId))) {
+          const receipts = await window.ide.checkpointReview(checkpointId).catch((error) => {
+            if (!cancelled && requestIdRef.current === job.id) setChatError(String(error))
+            return []
+          })
+          if (cancelled || requestIdRef.current !== job.id) return
+          setPendingDiffs(current => current.map(diff => {
+            if (diff.checkpointId !== checkpointId || diff.status !== 'pending' ||
+                restoredDiffs.get(`${checkpointId}:${diff.opIndex}:${diff.path}`) !== diff) return diff
+            const receipt = receipts.find(r => r.opIndex === diff.opIndex)
+            return receipt ? {
+              ...diff,
+              status: receipt.status === 'conflicted' ? 'pending' : receipt.status,
+              conflict: receipt.reason
+            } : diff
+          }))
+        }
       })
       .catch(() => undefined)
     return () => {
@@ -924,13 +914,13 @@ export function useChatSession({
         return next
       })
     })
-    const offDiff = window.ide.onChatDiff(({ requestId, diff }) => {
+    const offDiff = window.ide.onChatDiff(({ requestId, diff, replayed }) => {
       if (requestId !== requestIdRef.current) return
       for (const path of diff.path.split(' → ')) changedFiles.current.add(path.replace(/\\/g, '/'))
       setActiveCheckpointId(diff.checkpointId)
       const autoKeep = Boolean(settingsRef.current?.agent.autoKeepDiffs)
       // Auto-keep: skip review UI entirely (edits are already on disk).
-      if (autoKeep) {
+      if (autoKeep && !replayed) {
         void window.ide
           .decideCheckpointReview({
             checkpointId: diff.checkpointId,
@@ -970,7 +960,7 @@ export function useChatSession({
         .catch((error) => {
           if (requestId === requestIdRef.current) setChatError(String(error))
         })
-      if (workspacePath && diff.op !== 'binary') {
+      if (!replayed && workspacePath && diff.op !== 'binary') {
         void openFile(joinWorkspacePath(workspacePath, diff.path)).catch(() => undefined)
       }
     })
