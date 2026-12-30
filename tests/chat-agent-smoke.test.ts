@@ -1,3 +1,4 @@
+import { TaskRunBudget } from '../electron/main/services/agent/progress-policy'
 import { setWorkspaceTrusted } from '../electron/main/services/workspace-trust'
 import { acquireProjectWrite } from '../electron/main/services/agent/task-scheduler'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -939,7 +940,23 @@ describe('chat agent complex smoke test', () => {
     harness.retrievedPaths = []
   })
 
+  it('does not let an inline child spend its parent’s last step twice', async () => {
+    const runBudget = new TaskRunBudget(1)
+    expect(runBudget.reserveStep()).toBe(true)
+    const events = await drain(runAgentWithWorkspaceTools({
+      workspacePath, runBudget, settings: getDefaults(), model: 'test-provider-model',
+      messages: [{ role: 'user', content: 'Update the retry limit to four.' }],
+      temperature: 0, getSecret: () => null, mode: 'agent', turnPlan: fullEditPlan(),
+      delegationDepth: 1, mcp: 'off'
+    }))
+    expect(harness.prompts).toHaveLength(0)
+    expect(lastAnswer(events)).toContain('shared model step budget is exhausted')
+    expect(runBudget.steps).toBe(1)
+    expect(readFileSync(join(workspacePath, 'src/retry.ts'), 'utf8')).toContain('MAX_RETRIES = 3')
+  })
+
   it('still bounds an irrecoverable model and reports the blocker once without fabricated edits', async () => {
+    const budget = new TaskRunBudget(600)
     harness.replies.push(
       ...Array.from(
         { length: 30 },
@@ -948,6 +965,7 @@ describe('chat agent complex smoke test', () => {
     )
     const events = await drain(
       runAgentWithWorkspaceTools({
+        runBudget: budget,
         workspacePath,
         settings: getDefaults(),
         model: 'test-provider-model',
@@ -966,6 +984,11 @@ describe('chat agent complex smoke test', () => {
     expect(lastAnswer(events)).not.toMatch(/Stopped after|What I did:/)
     expect(lastAnswer(events).match(/couldn’t complete/g)).toHaveLength(1)
     expect(harness.prompts.length).toBeLessThan(20)
+    expect(budget.snapshot()).toMatchObject({ recoveries: 1, fileStates: 0 })
+    expect(budget.rejections).toBeGreaterThan(0)
+    expect(budget.steps).toBe(harness.prompts.length)
+    expect(lastAnswer(events)).toContain(budget.steps + ' model steps')
+    expect(lastAnswer(events)).toContain(budget.rejections + ' rejected replies')
     expect(
       harness.prompts.filter((prompt) => prompt.includes('The last attempts added no new evidence')).length
     ).toBeGreaterThan(0)

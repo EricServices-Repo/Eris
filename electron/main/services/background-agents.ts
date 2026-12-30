@@ -1,3 +1,4 @@
+import { TaskRunBudget, type RecoveryKind } from './agent/progress-policy'
 import { migrateRetiredModel } from '../../../src/shared/legacy-model-ref'
 import { appendTaskEvent, flushTaskLedger } from './task-ledger'
 import { createTaskContract, childTaskContract } from './task-intake'
@@ -1050,7 +1051,27 @@ async function runOne(job: BackgroundJob, settings: AppSettings): Promise<void> 
     }
 
     let incomplete = false
+    const count = (kind: RecoveryKind) => [...jobs.values()].reduce((total, other) =>
+      total + (rootIdOf(other) === rootIdOf(job) ? other.recoveryCounts?.[kind] ?? 0 : 0), 0)
+    const runBudget = new TaskRunBudget(TASK_TREE_LIMITS.steps, {
+      reserveStep: () => {
+        const current = jobs.get(job.id)
+        if (!current || ac.signal.aborted) return false
+        const limit = treeOverrun(current)
+        if (limit) {
+          stopForBudget(limit)
+          return false
+        }
+        return Boolean(patch(job.id, j => ({ ...j, step: j.step + 1 })))
+      },
+      count,
+      reserveRecovery: (kind, limit) => !ac.signal.aborted && count(kind) < limit &&
+        Boolean(patch(job.id, j => ({ ...j, recoveryCounts: {
+          ...j.recoveryCounts, [kind]: (j.recoveryCounts?.[kind] ?? 0) + 1
+        } })))
+    })
     for await (const evt of runAgentWithWorkspaceTools({
+      runBudget,
       workspacePath: treePath,
       settings,
       model: turnPlan.models.chat,
@@ -1170,7 +1191,7 @@ async function runOne(job: BackgroundJob, settings: AppSettings): Promise<void> 
         if (evt.incomplete) incomplete = true
         upsert({
           ...cur,
-          step: evt.step,
+          step: Math.max(cur.step, evt.step),
           actionLog: evt.actionLog,
           filesTouched: evt.filesTouched,
           thinkingTail: thinkingBuf.slice(-MAX_THINKING)

@@ -1,9 +1,10 @@
+import { observedRequirements } from '../requirement-progress'
 import { getResolvedSettings } from '../settings'
 import { retainedSequence } from '../retained-sequence'
 import { loadedModelFacts } from '../model-runtime'
 import { memoryKey } from '../context-memory'
 import { displayModelRef } from '../../../../src/shared/legacy-model-ref'
-import { progressDecision } from './progress-policy'
+import { progressDecision, TaskRunBudget } from './progress-policy'
 import { previewCheck } from '../agent-browser-policy'
 import { previewCheckSummary, type PreviewCheckEvidence, projectCheckSummary } from '../../../../src/shared/task-contract'
 import { helperModel } from '../helper-model'
@@ -466,6 +467,7 @@ async function* runAgentInternal(options: {
   mcp?: 'sync' | 'reuse' | 'off'
   /** Explicit per-run cap for diagnostics and evaluations. Normal runs are progress-driven. */
   maxEvaluationSteps?: number
+  runBudget?: TaskRunBudget
   /** Background job id when running as a worktree agent (enables await_children). */
   jobId?: string | null
   /** Spawn a specialist child (orchestrator delegate_to_agent). */
@@ -492,6 +494,7 @@ async function* runAgentInternal(options: {
   /** Agent and goal fingerprints of every inline ancestor, so a sub-agent cannot re-spawn itself. */
   delegationAncestry?: string[]
 }): AsyncGenerator<AgentRunnerEvent, void, unknown> {
+  const budget = options.runBudget ?? new TaskRunBudget(options.maxEvaluationSteps ?? TASK_TREE_LIMITS.steps)
   const messages: AgentChatMessage[] = options.messages.map((m) => ({ ...m }))
   const mode: AgentMode = options.mode === 'ask' ? 'ask' : 'agent'
   const originalUserGoal =
@@ -524,6 +527,12 @@ async function* runAgentInternal(options: {
       plan,
       history: messages.slice(0, -1)
     })
+  function* budgetStop(step: number, files: string[], actions: string[]): Generator<AgentRunnerEvent> {
+    const reason = 'The shared model step budget is exhausted. This task is incomplete.'
+    appendTaskEvent(task.taskId, 'step-limit', budget.snapshot())
+    yield { type: 'progress', step, actionLog: [...actions, reason], filesTouched: [...files], incomplete: true }
+    yield { type: 'answer', replace: true, text: visibleStopSummary(files, reason) }
+  }
   plan = {
     ...plan,
     task,
@@ -825,6 +834,10 @@ async function* runAgentInternal(options: {
     let completed = false
     let full = ''
     try {
+      if (!budget.reserveStep()) {
+        yield* budgetStop(0, [], [])
+        return
+      }
       for await (const evt of streamThinkingText({
         ...options,
         model: chatModel,
@@ -1151,6 +1164,7 @@ async function* runAgentInternal(options: {
   const successfulObservations = new Set<string>()
   const noteObservation = (call: ToolCall, result: ToolExecutionResult): void => {
     if (!result.ok) return
+    const before = successfulObservations.size
     successfulObservations.add(
       createHash('sha256')
         .update(toolFingerprint([call]))
@@ -1160,12 +1174,15 @@ async function* runAgentInternal(options: {
         .update(result.detail)
         .digest('hex')
     )
+    budget.observations += successfulObservations.size - before
   }
   const observedFileStates = new Set<string>()
   const recordFileState = (path: string, content: string | null): void => {
     const digest = createHash('sha256').update(path).update('\0')
     if (content !== null) digest.update('file\0').update(content)
+    const before = observedFileStates.size
     observedFileStates.add(digest.digest('hex'))
+    budget.fileStates += observedFileStates.size - before
   }
   let hasVerified = false
   let lastProgressCount = -1
@@ -1181,7 +1198,6 @@ async function* runAgentInternal(options: {
       options.userWait?.end()
     }
   }
-  let stagnationRecoveries = 0
   /** Invalid calls already rejected in this run, by name and exact arguments. */
   const rejectedCallSignatures = new Set<string>()
   const ambiguousEdits = new Map<string, string>()
@@ -1189,6 +1205,16 @@ async function* runAgentInternal(options: {
   let consecutiveToolErrors = 0
   let goalRejectCount = 0
   let verifyPassedOnce = false
+  const progressSnapshot = () => {
+    const requirements = observedRequirements(task, filesTouched)
+    return {
+      ...budget.snapshot(),
+      required: requirements.length,
+      satisfied: requirements.filter(item => item.state === 'satisfied').length,
+      partial: requirements.filter(item => item.state === 'partial').length,
+      verificationPassed: verifyPassedOnce
+    }
+  }
   let rerouteCount = 0
   let recoveryExclusionReason = ''
   const reviewOnly =
@@ -1559,6 +1585,7 @@ async function* runAgentInternal(options: {
         trigger,
         agentId: plan.agentId
       })
+    if (!budget.reserveRecovery('adaptation', MID_RUN_ADAPT_BUDGET)) return false
     // A new role on the same model repeats the failure and spends the recovery budget.
     const sameModelRetry =
       decision.kind === 'reroute' &&
@@ -2038,6 +2065,10 @@ async function* runAgentInternal(options: {
     const noHits = !firstHttpsResult(webSearchText) && /No results\./.test(webSearchText)
     let modelText = ''
     if (!noHits) {
+      if (!budget.reserveStep()) {
+        yield* budgetStop(step, filesTouched, actionLog)
+        return
+      }
       yield { type: 'status', text: 'Answering from the page…' }
       yield { type: 'thinking', text: '\n\n— Answering from the web results…\n' }
       yield { type: 'answer', text: '', replace: true }
@@ -2134,6 +2165,10 @@ async function* runAgentInternal(options: {
         `User asked:\n${originalUserGoal.slice(0, AGENT_HANDOFF_CHARS)}`
     })
     yield { type: 'answer', text: '', replace: true }
+    if (!budget.reserveStep()) {
+      yield* budgetStop(step, filesTouched, actionLog)
+      return
+    }
     let reply = ''
     let truncated = false
     const deadline = createTaskDeadline(options.signal, (options.settings.agent.maxNoProgressSeconds ?? 180) * 1000)
@@ -2324,7 +2359,7 @@ async function* runAgentInternal(options: {
     for (;;) {
       throwIfAborted(options.signal)
 
-      if (options.maxEvaluationSteps !== undefined && step >= options.maxEvaluationSteps) {
+      if (options.maxEvaluationSteps !== undefined && budget.steps >= options.maxEvaluationSteps) {
         const stopNote = `Evaluation reached its ${options.maxEvaluationSteps}-step limit. This run is incomplete.`
         workflow.block(stopNote)
         actionLog.push(stopNote)
@@ -2362,7 +2397,7 @@ async function* runAgentInternal(options: {
       const decision = progressDecision({
         idleSteps, quietMs, identicalRejects, rejectedSinceProgress, modelCallTimedOut,
         quietLimitSeconds: options.settings.agent.maxNoProgressSeconds ?? 180,
-        recoveries: stagnationRecoveries
+        recoveries: Number(budget.recoverySpent)
       })
       if (decision.action !== 'continue') {
         // If an edit model repeatedly answers without tools, give it the same
@@ -2377,7 +2412,7 @@ async function* runAgentInternal(options: {
           rerouteCount,
           agentId: plan.agentId,
           observations: successfulObservations.size,
-          recoveryAttempts: stagnationRecoveries
+          recoveryAttempts: Number(budget.recoverySpent)
         })
         // A review may have command permission; that is not an obligation to edit.
         const answerTask = ['answer', 'review', 'plan'].includes(task.deliverable)
@@ -2392,8 +2427,7 @@ async function* runAgentInternal(options: {
           yield* finishChatAnswer('', true)
           return
         }
-        if (decision.action === 'recover') {
-          stagnationRecoveries++
+        if (decision.action === 'recover' && budget.reserveRecovery()) {
           // Recovery gets its own bounded window; elapsed no-progress time is
           // not evidence and must not immediately exhaust that window.
           lastProgressAt = Date.now()
@@ -2401,7 +2435,7 @@ async function* runAgentInternal(options: {
           rejectedSinceProgress = 0
           lastRejectedDigest = ''
           modelCallTimedOut = false
-          appendTaskEvent(task.taskId, 'no-progress-recovery', { step, idleSteps })
+          appendTaskEvent(task.taskId, 'no-progress-recovery', { step, idleSteps, reason: decision.reason, budget: progressSnapshot() })
           yield { type: 'status', text: 'Recovering the next task step…' }
           for await (const evt of compactWorkerContext({
             force: true,
@@ -2432,9 +2466,14 @@ async function* runAgentInternal(options: {
           lastProgressStep = step
           continue
         }
-        const stopNote = `The agent could not find a valid next action after recovery (model: ${workerModel}).`
+        const cause = decision.reason === 'model-timeout' ? 'The model timed out'
+          : decision.reason === 'repeated-rejection' ? 'The model repeated a rejected answer'
+            : decision.reason === 'no-progress-timeout' ? 'The task reached the no-progress time limit'
+              : 'The task produced no new evidence'
+        const stopNote = `${cause} after recovery. Task totals include ${budget.steps} model steps, ${budget.toolCalls} tool calls and ${budget.rejections} rejected replies.`
         workflow.block(stopNote)
-        appendTaskEvent(task.taskId, 'no-progress-stop', { step, idleSteps, stagnationRecoveries, reason: decision.reason, quietMs, identicalRejects, rejectedSinceProgress })
+        actionLog.push(stopNote)
+        appendTaskEvent(task.taskId, 'no-progress-stop', { step, idleSteps, budget: progressSnapshot(), reason: decision.reason, quietMs, identicalRejects, rejectedSinceProgress })
         yield {
           type: 'progress',
           step,
@@ -2458,7 +2497,7 @@ async function* runAgentInternal(options: {
         yield {
           type: 'answer',
           text:
-            `I couldn’t complete this request after trying to recover the agent (model: ${workerModel}). This task is incomplete. ` +
+            `I couldn’t complete this request after trying to recover the agent (model: ${workerModel}). This task is incomplete. ${stopNote} ` +
             (changed.length
               ? `Changes already made are preserved: ${changed.join(', ')}. `
               : 'No file changes were made. ') +
@@ -2504,6 +2543,10 @@ async function* runAgentInternal(options: {
         return
       }
 
+      if (!budget.reserveStep()) {
+        yield* budgetStop(step, filesTouched, actionLog)
+        return
+      }
       step++
       yield {
         type: 'status',
@@ -2639,7 +2682,7 @@ async function* runAgentInternal(options: {
           codeMutated,
           filesTouched: filesTouched.length
         })
-        if (consecutiveEmptyReplies <= 2) {
+        if (consecutiveEmptyReplies <= 2 && budget.reserveRecovery('empty', 2)) {
           // Never persist empty assistant turns, reroute an identical request, or
           // keep applying the grammar that may have caused the empty completion.
           disableRetryGrammar = true
@@ -2691,7 +2734,9 @@ async function* runAgentInternal(options: {
           noProgressStreak = Math.max(noProgressStreak, 4)
           if (yield* tryMidRunAdapt(`repeated ${failure}`)) continue
         }
-        const reason = reasoningOnlyReplies
+        const reason = consecutiveEmptyReplies <= 2
+          ? 'The task exhausted its two empty-response retries without a usable answer.'
+          : reasoningOnlyReplies
           ? 'The model produced reasoning but did not return an answer or tool call after two retries.'
           : 'The model returned empty responses after two retries.'
         workflow.block(reason)
@@ -2883,6 +2928,7 @@ async function* runAgentInternal(options: {
         if (keepGoing) {
           rejectedReplies++
           rejectedSinceProgress++
+          budget.rejections++
           const digest = stripToolBlocks(assistantText).replace(/\s+/g, ' ').trim().slice(0, 400)
           identicalRejects = digest && digest === lastRejectedDigest ? identicalRejects + 1 : 0
           lastRejectedDigest = digest
@@ -2976,9 +3022,9 @@ async function* runAgentInternal(options: {
             workflow.noteVerification('failed')
             verifyFailures++
             yield { type: 'terminal', text: `$ ${finalVerify.command}\n${finalVerify.detail}\n` }
-            if (verifyFailures >= MAX_VERIFY_FAILURES) {
+            if (verifyFailures >= MAX_VERIFY_FAILURES || !budget.reserveRecovery('verification', MAX_VERIFY_FAILURES - 1)) {
               const answer =
-                visibleStopSummary(filesTouched, `Verification is still failing after ${verifyFailures} attempts; see run details for the output.`)
+                visibleStopSummary(filesTouched, `Verification is still failing and the shared retry budget is exhausted. See run details for the output.`)
               yield {
                 type: 'thinking',
                 text: '\n\n— Verify failed too many times; stopping with a summary.\n'
@@ -3260,6 +3306,7 @@ async function* runAgentInternal(options: {
       duplicateToolBlocks = 0
 
       toolExecRounds++
+      budget.toolCalls += toolCalls.length
       yield {
         type: 'thinking',
         text: `\n\n— Running ${toolCalls.length} workspace tool${toolCalls.length === 1 ? '' : 's'}…\n`
@@ -4422,6 +4469,8 @@ async function* runAgentInternal(options: {
                 try {
                   for await (const specEvt of runAgentWithWorkspaceTools({
                     workspacePath,
+                    runBudget: budget,
+                    maxEvaluationSteps: options.maxEvaluationSteps,
                     settings: options.settings,
                     model: specialistPlan.models.tools,
                     messages: handoffMessages(parsedHandoff.packet),
@@ -5172,12 +5221,12 @@ async function* runAgentInternal(options: {
                 verifyNote += `Do not run npm install for ordinary test/typecheck failures.\n`
               }
               actionLog.push(`Verify failed: ${verified.command}`)
-              if (verifyFailures >= MAX_VERIFY_FAILURES) {
+              if (verifyFailures >= MAX_VERIFY_FAILURES || !budget.reserveRecovery('verification', MAX_VERIFY_FAILURES - 1)) {
                 const adapted = yield* tryMidRunAdapt('verify failures')
                 if (adapted) {
                   verifyNote += `\nStaying on ${plan.agentName}. Continue fixing this failure yourself.\n`
                 } else {
-                  const answer = visibleStopSummary(filesTouched, `Verification is still failing after ${verifyFailures} attempts; see run details for the output.`)
+                  const answer = visibleStopSummary(filesTouched, `Verification is still failing and the shared retry budget is exhausted. See run details for the output.`)
                   yield {
                     type: 'thinking',
                     text: '\n\n— Verify failure budget exhausted; stopping.\n'

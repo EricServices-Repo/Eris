@@ -231,3 +231,9 @@ The orchestrator is displayed as **Agent**. Its persisted agent ID remains `comp
 While a reply is streaming, the app saves the queued text, attachments, skills, mode and model selection in the main process with the original workspace, chat, and request ID. The selected chat can continue its queue after a successful reply. After stopping, switching chats, or reloading, return to that chat and select **Send next**. Removing an item cancels it before admission. A retry of an already admitted item reuses the existing job and transcript entry.
 
 Verification evidence records an empty or entirely skipped test suite as skipped. A failing command remains failed when its output merely mentions the absence of tests. Typechecks and unscoped test commands record project-level evidence.
+
+### Shared agent limits
+
+An inline specialist uses its parent's remaining model steps. Background jobs reserve a step against the persisted task tree before the model starts, so concurrent siblings cannot spend the same final step. The normal tree limit is 600 model steps. Evaluations can set a smaller limit. Existing wall-clock deadlines still apply.
+
+The task tree shares one no-progress recovery window, two retries for empty responses, two adaptation attempts and two verification retries. A rejected reply consumes a model step without adding evidence. A stalled run reports why it stopped and the model step, requested tool call and rejected reply counts for its run and inline specialists. The task ledger records elapsed time, observations and changed file states separately. These counters describe the agent loop. They exclude routing and evaluation helpers.
