@@ -47,6 +47,26 @@ function verifyUnsignedWindows(file) {
   return { verifier: 'Get-AuthenticodeSignature', status, checkedAt: new Date().toISOString() }
 }
 
+function verifyMacApp(app, signing) {
+  execFileSync('codesign', ['--verify', '--deep', '--strict', app])
+  const result = spawnSync('codesign', ['-dv', '--verbose=4', app], { encoding: 'utf8' })
+  if (result.status !== 0) throw new Error('Cannot read app signature')
+  const detail = result.stdout + result.stderr
+  const plist = (name, input) => JSON.parse(execFileSync('plutil',
+    ['-convert', 'json', '-o', '-', name], { input, encoding: 'utf8' }))
+  const signed = execFileSync('codesign', ['--display', '--entitlements', '-', '--xml', app])
+  const entitlements = plist('-', signed)
+  const required = plist('resources/entitlements.mac.plist')
+  if (signing === 'ad-hoc') {
+    checkAdHocMac(detail, entitlements, required)
+    return { verifier: 'codesign --verify --deep --strict', status: signing,
+      notarized: false, verifierSha: process.env.GITHUB_SHA, checkedAt: new Date().toISOString() }
+  }
+  checkMac(detail, process.env.APPLE_TEAM_ID, entitlements, required)
+  execFileSync('xcrun', ['stapler', 'validate', app])
+  execFileSync('spctl', ['--assess', '--type', 'execute', '--verbose', app])
+}
+
 function verifyDistributable(file, signing = 'signed') {
   if (file.endsWith('.exe')) {
     const result = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
@@ -67,23 +87,7 @@ function verifyDistributable(file, signing = 'signed') {
       execFileSync('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', dir, file])
       mounted = true
     } else execFileSync('ditto', ['-x', '-k', file, dir])
-    execFileSync('codesign', ['--verify', '--deep', '--strict', app])
-    const result = spawnSync('codesign', ['-dv', '--verbose=4', app], { encoding: 'utf8' })
-    if (result.status !== 0) throw new Error('Cannot read app signature')
-    const detail = result.stdout + result.stderr
-    const plist = (name, input) => JSON.parse(execFileSync('plutil',
-      ['-convert', 'json', '-o', '-', name], { input, encoding: 'utf8' }))
-    const signed = execFileSync('codesign', ['-d', '--entitlements', '-', app])
-    const entitlements = plist('-', signed)
-    const required = plist('resources/entitlements.mac.plist')
-    if (signing === 'ad-hoc') {
-      checkAdHocMac(detail, entitlements, required)
-      return { verifier: 'codesign --verify --deep --strict', status: signing,
-        notarized: false, checkedAt: new Date().toISOString() }
-    }
-    checkMac(detail, process.env.APPLE_TEAM_ID, entitlements, required)
-    execFileSync('xcrun', ['stapler', 'validate', app])
-    execFileSync('spctl', ['--assess', '--type', 'execute', '--verbose', app])
+    return verifyMacApp(app, signing)
   } finally {
     if (mounted) execFileSync('hdiutil', ['detach', dir])
     if (dmg && require('node:fs').existsSync(dir)) rmdirSync(dir)
@@ -91,4 +95,4 @@ function verifyDistributable(file, signing = 'signed') {
   }
 }
 
-module.exports = { checkWindows, checkMac, checkAdHocMac, verifyDistributable, verifyUnsignedWindows }
+module.exports = { checkWindows, checkMac, checkAdHocMac, verifyMacApp, verifyDistributable, verifyUnsignedWindows }
