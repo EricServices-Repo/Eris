@@ -1,6 +1,6 @@
 {
   "name": "eris",
-  "version": "0.7.16",
+  "version": "0.7.17",
   "description": "Eris \u2014 AI-first desktop IDE for macOS and Windows",
   "main": "./out/main/index.js",
   "author": "Eris",

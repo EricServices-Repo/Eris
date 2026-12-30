@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.17 — 2026-12-30
+
+- Protect unsaved work with save conflict checks, encrypted recovery drafts and safer project-wide edits.
+- Review staged and unstaged changes, stage individual hunks and preserve unmerged agent work when cleaning up worktrees.
+- Follow active tasks and preview activity, resume interrupted evaluations and stop long workspace searches.
+- Improve local model selection, context management and recovery during extended sessions.
+- Choose which projects and chats sync across devices. Automatic profile sync starts off for new profiles.
+- Review public feedback before sending, and choose strict command approval during setup.
+
 ## 0.7.16 — 2026-12-03
 
 - Adds background agents from chat, nested sub-agents, and local app servers.
