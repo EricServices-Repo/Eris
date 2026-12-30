@@ -239,6 +239,12 @@ async function checkEmptyModelComposer() {
     assert(policy().includes('Reviewer · Read only') && !policy().includes('May edit files'),
       'A pinned reviewer must disclose the edit restriction')
     const permissions = host.querySelector<HTMLSelectElement>('[aria-label="Task permissions"]')!
+    for (const [value, label] of [['answer', 'No tools'], ['edit', 'Cannot edit'], ['run', 'Cannot run']] as const) {
+      permissions.value = value
+      permissions.dispatchEvent(new Event('change', { bubbles: true }))
+      await tick()
+      assert(policy().includes(label), 'Pinned profile must disclose ' + label)
+    }
     permissions.value = 'ask'
     permissions.dispatchEvent(new Event('change', { bubbles: true }))
     await tick()

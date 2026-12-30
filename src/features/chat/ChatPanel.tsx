@@ -32,7 +32,7 @@ import { queuePauseLabel, type QueuePause } from '@/shared/chat-queue'
 import { isErisCloudModelRef } from '@/shared/eris-cloud'
 
 export type { ToolActivityItem }
-export type ChatMode = 'ask' | 'agent'
+export type ChatMode = 'ask' | 'agent' | 'answer' | 'edit' | 'run'
 
 export interface ChatAttachment {
   path: string
@@ -873,7 +873,12 @@ export function ChatPanel({
   const policy = executionPolicy(executionSettings, selectValue)
   const chosen = modelOptions.find(m => m.name === selectValue)!
   const restricted = specialist?.tools === 'read' || specialist?.tools === 'none'
-  const access = chatMode === 'ask' ? 'Ask · Read only'
+  const access = chatMode === 'answer' ? 'Answer · No tools'
+    : chatMode === 'edit' && restricted ? 'Cannot edit · Choose a writable profile'
+    : chatMode === 'run' && specialist && specialist.tools !== 'full' ? 'Cannot run · Choose a full profile'
+    : chatMode === 'edit' ? 'Edit · May edit files and verify'
+    : chatMode === 'run' ? 'Run · Commands may change files'
+    : chatMode === 'ask' ? 'Ask · Read only'
     : restricted ? specialist.name + (specialist.tools === 'none' ? ' · Answer only' : ' · Read only')
       : 'Agent · May edit files'
   const destination = policy === 'auto-local' ? 'Auto · This computer only'
@@ -958,7 +963,10 @@ export function ChatPanel({
             value={chatMode}
             onChange={(e) => onChatModeChange(e.target.value as ChatMode)}
           >
-            <option value="ask">Ask</option>
+            <option value="answer">Answer</option>
+            <option value="ask">Inspect (Ask)</option>
+            <option value="edit">Edit</option>
+            <option value="run">Run</option>
             <option value="agent">Agent</option>
           </select>
           <button

@@ -1,4 +1,4 @@
-import { intakeHistory } from '../electron/main/services/history-selection'
+import { intakeHistory, projectHistory } from '../electron/main/services/history-selection'
 import { describe, expect, it } from 'vitest'
 
 import { compactHistory } from '../electron/main/services/chat-prompt'
@@ -137,4 +137,31 @@ describe('compactHistory by budget', () => {
     expect(short.length).toBeLessThanOrEqual(2_000)
     expect(long.length).toBeGreaterThan(short.length)
   })
+})
+
+it('pins the same source and required fields across intake and a small execution window', () => {
+  const corpus = conversation(120, 900)
+  const files = ['a.ts', 'b.ts', 'c.ts']
+  corpus[1]!.content = 'Preserve the API. Use TypeScript. Create ' + files.join(', ')
+  const required = { request: 'Implement those enhancements', permissions: 'agent' as const,
+    sources: ['1'], files, obligations: ['Preserve the API', 'Use TypeScript'] }
+  const chars = historyChars(allocateContext(budget(2048), 'agent'))
+  for (const stage of ['intake', 'execution'] as const) {
+    const projection = projectHistory(corpus, chars, required, stage)
+    expect(projection.plan.required).toEqual(required)
+    expect(projection.coveredSourceIds).toContain('1')
+    expect(projection.plan.omissions).toContainEqual({ id: '70', reason: 'unrelated' })
+    expect(projection.recent.map(m => m.content).join('').length + projection.summary.length).toBeLessThanOrEqual(chars)
+  }
+  const report = [() => compactHistory(corpus, chars), () => projectHistory(corpus, chars, required, 'execution')].map(select => {
+    const start = performance.now()
+    for (let i = 0; i < 200; i++) select()
+    const elapsed = performance.now() - start
+    const { recent, summary } = select()
+    const content = summary + recent.map(m => m.content).join('')
+    const hits = [...files, ...required.obligations].filter(term => content.includes(term)).length
+    return { hits, perToken: hits / Math.ceil(content.length / 4), ms: elapsed / 200 }
+  })
+  expect(report.map(row => row.hits)).toEqual([0, 5])
+  console.info('History selector baseline and focused', JSON.stringify(report))
 })

@@ -49,8 +49,27 @@ export class RequestLifecycle {
     return true
   }
 
+  observe(id: string, revision?: number) {
+    const prior = this.states.get(id)
+    return this.advance(id, prior?.stage ?? 'running', revision)
+  }
+
   phase(id: string, phase: NonNullable<Progress['phase']>, revision?: number) {
     return this.advance(id, phase === 'approval' ? 'awaiting-user' :
       phase === 'queued' ? 'queued' : 'running', revision, phase)
+  }
+}
+
+/** Lives only for the duration of one thread lookup. Never reuse across switches. */
+export class PendingStream {
+  private readonly chunks: Event[] = []
+
+  record(event: Event) {
+    if (event.type === 'terminal' || event.streamSequence === undefined) return
+    this.chunks.push(event)
+  }
+
+  restore(id: string, answer: string, sequence = 0) {
+    return this.chunks.reduce(reduceRequestStream, requestStream(id, answer, sequence))
   }
 }

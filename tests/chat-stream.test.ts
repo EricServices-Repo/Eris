@@ -399,6 +399,42 @@ describe('main-process task authority', () => {
     const reloaded=db.get(thread.id)
     expect(reloaded?.messages.filter(message=>message.role==='assistant')).toHaveLength(0)
   })
+  it.each(['ledger', 'journal', 'task', 'transcript'])('never acknowledges a failed %s boundary', async boundary => {
+    const chats = await import('../electron/main/services/chats')
+    const host = await import('../electron/main/services/chat-job-controller')
+    const db = new ChatDatabase(mkdtempSync(join(tmpdir(), 'eris-boundary-')))
+    databases.push(db)
+    const thread = db.save({ id: randomUUID(), title: 'Boundary', model: 'test-provider-model',
+      messages: [], createdAt: 1, updatedAt: 1 })
+    vi.spyOn(chats, 'getChat').mockImplementation(async (_root, id, page) => db.get(id, page))
+    vi.spyOn(chats, 'appendChatMessage').mockImplementation(async (_root, id, message, model, anchor) => {
+      if (boundary === 'transcript' && message.role === 'assistant') throw Error('disk full')
+      return db.append(id, message, model, anchor)
+    })
+    if (boundary === 'ledger') vi.spyOn(await import('../electron/main/services/task-ledger'),
+      'flushTaskLedger').mockRejectedValueOnce(Error('disk full'))
+    if (boundary === 'journal') vi.spyOn(host, 'stageChatReply').mockRejectedValueOnce(Error('disk full'))
+    if (boundary === 'task') {
+      const store = await import('../electron/main/services/task-store')
+      const save = store.saveTask
+      vi.spyOn(store, 'saveTask').mockImplementation(task => {
+        if (task.result) throw Error('disk full')
+        save(task)
+      })
+    }
+    runner.script = async function* () {
+      yield { type: 'progress', step: 1, actionLog: ['Edited booking.ts'], filesTouched: ['booking.ts'] }
+      yield { type: 'answer', text: 'Edited booking.ts' }
+    }
+    const id = randomUUID()
+    expect(await stream({ text: 'Edit booking.ts', threadId: thread.id }, id)).toBe(false)
+    expect(sent.find(event => event.channel === 'chat:error')?.payload.reply).toMatchObject({
+      contextResult: { changedFiles: ['booking.ts'], completion: { persistence: 'failed' } }
+    })
+    expect(sent.some(event => event.channel === 'chat:done')).toBe(false)
+    expect(Boolean(host.getChatJob(id)?.pendingReply)).toBe(['task', 'transcript'].includes(boundary))
+  })
+
   it('reports applied changes as incomplete when final task persistence fails', async () => {
     const store = await import('../electron/main/services/task-store')
     const actual = store.saveTask

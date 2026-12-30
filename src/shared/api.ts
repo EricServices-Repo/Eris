@@ -468,6 +468,7 @@ export interface IdeApi {
   onChatDone: (
     cb: (data: {
       requestId: string
+      revision?: number
       aborted?: boolean
       incomplete?: boolean
       blockedReason?: 'model-not-using-tools' | 'empty-responses'
@@ -475,7 +476,7 @@ export interface IdeApi {
     }) => void
   ) => () => void
   onChatError: (
-    cb: (data: { requestId: string; error: string; reply?: ChatMessage }) => void
+    cb: (data: { requestId: string; revision?: number; error: string; reply?: ChatMessage }) => void
   ) => () => void
   onChatDelegation: (
     cb: (data: { requestId: string; delegation: ChatDelegation }) => void
@@ -483,6 +484,7 @@ export interface IdeApi {
   onChatTool: (
     cb: (data: {
       requestId: string
+      revision?: number
       tool: {
         id: string
         name: string
@@ -499,6 +501,7 @@ export interface IdeApi {
   onChatDiff: (
     cb: (data: {
       requestId: string
+      revision?: number
       replayed?: boolean
       diff: {
         checkpointId: string

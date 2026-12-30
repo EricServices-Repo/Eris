@@ -375,6 +375,16 @@ describe('planChatTurn', () => {
     expect(plan.toolPolicy).toBe('edit')
   })
 
+  it('keeps a pinned read-only profile within the explicit desktop ceiling', async () => {
+    const result = await planChatTurn({ ...base, settings: getDefaults(), context: {
+      text: 'implement a login form', selectedModel: 'builtin:composer-lite', mode: 'agent',
+      manualAgentId: 'reviewer', respectProfile: true, resolvedIntent: 'edit'
+    } })
+    expect(result.intent).toBe('edit')
+    expect(result.toolPolicy).toBe('read')
+    expect(result.agentId).toBe('reviewer')
+  })
+
   it('answers capability questions without tools', async () => {
     const plan = await planChatTurn({
       ...base,

@@ -1,3 +1,4 @@
+import { fileObligations } from './requirement-progress'
 import { checkedMutationPath, fileIdentity } from './file-mutations'
 import { bindContextOrigin } from './context-origin'
 import { handoffConstraintProblem } from '../../../src/shared/agent-orchestration'
@@ -84,7 +85,7 @@ export function fileReceipt(task: TaskContract) {
 }
 
 export const asksToResumeFileRequirements = (text: string) =>
-  /^(?:please\s+)?(?:finish|complete|resume|continue(?:\s+with)?)\s+(?:the\s+)?(?:remaining|unfinished)\s+files[.!]?$/i.test(text.trim())
+  /^(?:please\s+)?(?:finish|complete|resume|continue(?:\s+with)?)\s+(?:the\s+)?(?:remaining|unfinished)\s+(?:files|features|requirements)[.!]?$/i.test(text.trim())
 const identity = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '')
 export function projectRegistry(
   root: string
@@ -362,7 +363,32 @@ function htmlTargets(root: string, input: {
   return { paths: paths.sort(), reason: 'matching pages in project', truncated: scanned === 512 }
 }
 
+/** Compile effects once, independently of the chosen model or worker. */
+export function compileAuthority(plan: TurnPlan, text: string, blocked: boolean,
+  action?: TaskInput['action'], parent?: TaskContract['authority'], resume = false): TaskContract['authority'] {
+  const levels = ['none', 'read', 'edit', 'full'] as const
+  const forbidden = effectConstraints(text)
+  const inspect = plan.mode === 'ask' || action === 'inspect'
+  const noCommands = resume || forbidden.execution || forbidden.verification || inspect ||
+    parent?.execute === 'none'
+  const ceiling = blocked || action === 'answer' ? 'none'
+    : inspect || (forbidden.edit && (noCommands || plan.intent !== 'run')) ? 'read'
+    : action === 'edit' || noCommands ? 'edit' : 'full'
+  const tools = levels[Math.min(levels.indexOf(ceiling), levels.indexOf(plan.toolPolicy),
+    levels.indexOf(parent?.tools ?? 'full'))]!
+  const verify = ['review', 'verify'].includes(plan.intent) || (!forbidden.edit && plan.intent === 'edit')
+  return {
+    tools,
+    edit: (tools === 'edit' || tools === 'full') && !forbidden.edit && action !== 'run' && parent?.edit !== false,
+    execute: noCommands || tools === 'none' ? 'none'
+      : tools === 'full' ? parent?.execute ?? 'approved' : verify ? 'verification' : 'none',
+    externalEffects: tools === 'full' && !forbidden.external && !forbidden.commit &&
+      parent?.externalEffects !== false && action !== 'run'
+  }
+}
+
 export type TaskInput = {
+  action?: import('../../../src/shared/settings-schema').ChatPromptInput['action']
   referenceBinding?: ResolvedReference
   taskId?: string
   threadId?: string | null
@@ -556,20 +582,14 @@ export function compileTaskContract(snapshot: ReturnType<typeof captureTaskInput
       : targetQuestion || requestedIntent !== input.plan.intent ||
         input.resolution?.rule === 'unresolved-localized-workspace-request' ? 'needs-clarification' : 'resolved'
   }
-  const noCommands = resumeFiles || forbidden.execution || forbidden.verification
   const requestedScope = scopeApplicability(input.text, requestedReading,
     Boolean(target && selected && !inheritedRoot), Boolean(selected), input.plan.intent,
     Boolean(inheritedRoot || recommendations.length))
-  const policy =
+  const blocked = Boolean(
     (requestedReading.artifact === 'review' && requestedScope.applicability === 'generic') ||
-    providedReviewOperands(input.text).length || input.plan.toolPolicy === 'none' || referenceBlocked || requested.state !== 'resolved'
-      ? 'none'
-      : input.plan.mode === 'ask' || (forbidden.edit && (noCommands || input.plan.intent !== 'run'))
-        ? 'read'
-        : noCommands && input.plan.toolPolicy === 'full'
-          ? 'edit'
-          : input.plan.toolPolicy
-  const canEdit = (policy === 'edit' || policy === 'full') && !forbidden.edit
+    providedReviewOperands(input.text).length || input.plan.toolPolicy === 'none' || referenceBlocked || requested.state !== 'resolved')
+  const authority = compileAuthority(input.plan, input.text, blocked, input.action, undefined, resumeFiles)
+  const canEdit = authority.edit
   const deliverable = feasibleDeliverable(
     input.plan.intent === 'edit'
       ? input.plan.mode === 'ask'
@@ -591,6 +611,10 @@ export function compileTaskContract(snapshot: ReturnType<typeof captureTaskInput
     revision: 1,
     route: input.plan.routeTrace
   })
+  if (reading.artifact === 'patch' && !recommendations.length && requested.targetFiles.length) {
+    const files = fileObligations(input.text, requested)
+    if (reading.obligations.length + files.length < 100) reading.obligations.push(...files)
+  }
   if (resumeFiles && remainingFiles.length && prior && reading.artifact === 'patch') {
     reading.obligations = [...reading.obligations, {
       id: 'resume-file-requirements', kind: 'implementation',
@@ -679,22 +703,7 @@ export function compileTaskContract(snapshot: ReturnType<typeof captureTaskInput
         .slice(0, 30),
       applicability
     },
-    authority: {
-      tools: policy,
-      edit: canEdit,
-      execute: noCommands
-        ? 'none'
-        : policy === 'full'
-          ? 'approved'
-          : policy !== 'none' &&
-              input.plan.mode !== 'ask' &&
-              (forbidden.edit
-                ? ['review', 'verify'].includes(input.plan.intent)
-                : ['edit', 'review', 'verify'].includes(input.plan.intent))
-            ? 'verification'
-            : 'none',
-      externalEffects: policy === 'full' && !forbidden.external && !forbidden.commit
-    },
+    authority,
     skillIds: input.skillIds ?? input.priorTask?.skillIds,
     recommendations,
     ...(selection && (selection.mode !== 'all' || selection.unresolved)
@@ -872,11 +881,14 @@ export function childTaskContract(
   taskId: string,
   constraints: readonly string[] = []
 ): TaskContract {
-  const levels = ['none', 'read', 'edit', 'full'] as const
   const suppliedSource = providedReviewOperands(goal).length > 0
-  const tools =
-    suppliedSource ? 'none' : levels[Math.min(levels.indexOf(parent.authority.tools), levels.indexOf(plan.toolPolicy))]!
-  const edit = parent.authority.edit && ['edit', 'full'].includes(tools)
+  const files = plan.intent === 'edit' ? resolveFileRequest(goal) : undefined
+  const unresolved = Boolean(files && files.state !== 'resolved')
+  const request = interpretRequest({ text: goal, intent: plan.intent, canEdit: !effectConstraints(goal).edit,
+    revision: parent.revision, route: plan.routeTrace })
+  const authority = compileAuthority(plan, [goal, ...constraints].join('\n'),
+    suppliedSource || unresolved, undefined, parent.authority)
+  const edit = authority.edit
   const deliverable = feasibleDeliverable(
     plan.intent === 'edit'
       ? 'patch'
@@ -911,15 +923,15 @@ export function childTaskContract(
     throw new Error('The inherited project scope escapes its workspace.')
   return {
     ...parent,
+    referenceBinding: undefined,
     // A child owns its assignment; never inherit the parent's requested artifacts.
     requested: {
       ...(!providedReviewOperands(goal).length && asksForWorkspaceInspection(requestTextForIntent(goal)) ? { evidence: 'source-read' as const } : {}),
       intent: plan.intent,
-      artifact: interpretRequest({ text: goal, intent: plan.intent, canEdit: true,
-        revision: parent.revision, route: plan.routeTrace }).artifact,
-      destination: plan.intent === 'edit' ? 'workspace' : 'chat',
-      targetFiles: plan.intent === 'edit' ? resolveFileRequest(goal)?.paths ?? [] : [],
-      state: 'resolved'
+      artifact: request.artifact,
+      destination: request.destination,
+      targetFiles: files?.paths ?? [],
+      state: unresolved ? 'needs-reference' : 'resolved'
     },
     contextOrigin: parent.contextOrigin
       ? bindContextOrigin(parent.contextOrigin, { root, projectRoot, taskId })
@@ -938,19 +950,7 @@ export function childTaskContract(
     inherited,
     scope: { ...parent.scope, workspaceRoot: root, projectRoot,
       ...(suppliedSource ? {applicability:'generic' as const} : {}) },
-    authority: {
-      tools,
-      edit,
-      execute:
-        parent.authority.execute === 'none' || tools === 'none'
-          ? 'none'
-          : tools === 'full'
-            ? parent.authority.execute
-            : ['review', 'verify', 'edit'].includes(plan.intent)
-              ? 'verification'
-              : 'none',
-      externalEffects: parent.authority.externalEffects && tools === 'full'
-    },
+    authority,
     acceptanceCriteria: [
       ...acceptanceCriteriaFor(plan, deliverable, goal, interpretation, suppliedSource ? 'generic' : parent.scope.applicability),
       ...inheritedCriteria(inherited, deliverable)

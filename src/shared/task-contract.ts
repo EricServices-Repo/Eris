@@ -82,6 +82,7 @@ export interface RequirementProgress {
   id: string
   text: string
   state: 'satisfied' | 'partial' | 'blocked' | 'not-attempted'
+  evidenceTaskId?: string
   evidencePaths: string[]
   remainingPaths: string[]
 }

@@ -1,3 +1,4 @@
+import { taskSelection } from '../history-selection'
 import { estimateModelMessagesTokens } from '../model-protocol'
 import { activeDiagnosticsScope, SIMULATED_MODEL_REF } from '../model-transport'
 import {
@@ -92,6 +93,7 @@ export function modelFacingTask(task: TaskContract): Record<string, unknown> {
   // own obligations are in the response contract, so they are not repeated here.
   // What was asked for, where it differs from what this worker will deliver (Ask mode can
   // answer about a requested patch), plus the parts with no effective counterpart.
+  const required = taskSelection(task)
   const asked = task.requested
   const requested = asked && {
     ...(asked.evidence ? { evidence: asked.evidence } : {}),
@@ -126,8 +128,9 @@ export function modelFacingTask(task: TaskContract): Record<string, unknown> {
       evidence,
       ...(scope.candidates.length ? { candidates: scope.candidates } : {})
     },
-    authority: task.authority
+    authority: required.permissions
   }
+  if (required.unresolved) out.unresolved = required.unresolved
   if (task.skillIds?.length) out.skillIds = task.skillIds
   const { inherited } = task
   if (inherited)

@@ -32,7 +32,7 @@ afterEach(() => {
 })
 
 describe('transactional chat storage', () => {
-  it.each([false, true])('recovers the full reply once after restart (already committed: %s)', async committed => {
+  it.each(['legacy', 'staged', 'task', 'transcript'] as const)('recovers the full reply once after restart at %s', async boundary => {
     vi.doMock('../electron/main/services/paths', () => ({ userDataRoot: () => dir }))
     try {
       vi.resetModules()
@@ -47,8 +47,19 @@ describe('transactional chat storage', () => {
       }
       const anchor = { sequence: user.contextSequence!, createdAt: user.createdAt }
       host.startChatJob({ id, workspacePath: '/repo', threadId: 'thread', goal: 'edit' }, false)
-      await host.stageChatReply(id, { version: 1, userSequence: anchor.sequence, userCreatedAt: 1, reply })
-      if (committed) db.append('thread', reply, undefined, anchor)
+      const { createTaskContract } = await import('../electron/main/services/task-intake')
+      const { completeChatTurnTask } = await import('../electron/main/services/completion-reducer')
+      const store = await import('../electron/main/services/task-store')
+      const initial = createTaskContract({ taskId: id, workspacePath: dir, threadId: 'thread',
+        text: 'Create a.ts', plan: { intent: 'edit', agentId: 'composer', agentName: 'Composer',
+          models: { chat: 'test', tools: 'test' }, mode: 'agent', method: 'heuristic',
+          reason: 'test', requiresTools: true, toolPolicy: 'edit' } })
+      store.saveTask(initial)
+      const task = completeChatTurnTask(initial, { terminal: 'complete', changedFiles: ['a.ts'], answer: 'Edited' })
+      const outcome = boundary === 'legacy' ? undefined : { revision: task.revision, task, terminal: 'done' as const }
+      await host.stageChatReply(id, { version: 1, userSequence: anchor.sequence, userCreatedAt: 1, reply, outcome })
+      if (boundary === 'task' || boundary === 'transcript') store.saveTask(task)
+      if (boundary === 'transcript') db.append('thread', reply, undefined, anchor)
       db.close()
       db = new ChatDatabase(dir)
       vi.resetModules()
@@ -59,9 +70,21 @@ describe('transactional chat storage', () => {
         async (_workspace, thread, message, model, guard) => db!.append(thread, message, model, guard))
       await restarted.recoverChatReply({ ...job, workspacePath: '/other' }, save)
       expect(save).not.toHaveBeenCalled()
+      if (boundary === 'staged') {
+        store.saveTask({ ...initial, taskId: 'newer' })
+        const stale = await restarted.recoverChatReply(job, save)
+        expect(stale.persistenceError).toBeTruthy()
+        expect(save).not.toHaveBeenCalled()
+        store.saveTask(initial)
+      }
       const restored = await restarted.recoverChatReply(job, save)
       expect(restored.events.at(-1)?.payload.reply).toMatchObject(reply)
       expect(restored.pendingReply).toBeUndefined()
+      if (outcome) {
+        expect(restored.status).toBe('done')
+        expect(restored.timeline?.current.phase).toBe('done')
+        expect(store.previousTask(task.scope.workspaceRoot, 'thread')?.result).toEqual(task.result)
+      }
       await restarted.recoverChatReply(restored, save)
       expect(save).toHaveBeenCalledTimes(1)
       expect(db.get('thread')?.messages).toHaveLength(2)

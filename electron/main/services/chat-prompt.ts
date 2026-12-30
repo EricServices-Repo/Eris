@@ -1,7 +1,7 @@
 import { modelInputBudget } from '../../../src/shared/model-context'
 import type { AppSettings, ChatPromptInput } from '../../../src/shared/settings-schema'
 import { contractForAgent, READ_ONLY_ROLE_NOTE } from '../../../src/shared/agent-contract'
-import { compactHistory } from './history-selection'
+import { executionHistory } from './history-selection'
 export { compactHistory } from './history-selection'
 import {
   allocateContext,
@@ -91,6 +91,7 @@ export function buildChatMessages(
   settings: AppSettings,
   input: ChatPromptInput,
   options: {
+    task?: import('../../../src/shared/task-contract').TaskContract
     genericScope?: boolean
     allocation?: ContextAllocation
     /** Files the previous task changed, as recorded by the host (task continuation). */
@@ -182,9 +183,9 @@ export function buildChatMessages(
       ),
       lean ? 'agent' : 'chat'
     )
-  const { recent: history, summary: historySummary } = compactHistory(
+  const { recent: history, summary: historySummary } = executionHistory(
     input.history,
-    historyChars(allocation)
+    historyChars(allocation), options.task
   )
   if (historySummary) {
     parts.push(`Earlier conversation summary (older turns condensed):\n${historySummary}`)

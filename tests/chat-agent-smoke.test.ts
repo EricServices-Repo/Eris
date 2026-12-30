@@ -26,7 +26,7 @@ const harness = vi.hoisted(() => ({
   transcripts: [] as Array<
     Array<{ role: string; content: string; tool_calls?: unknown[]; tool_call_id?: string }>
   >,
-  requestModes: [] as Array<{ constrained: boolean; sessionKey?: string }>,
+  requestModes: [] as Array<{ reasoning?: 'off'; constrained: boolean; sessionKey?: string }>,
   releasedSessions: [] as string[],
   retrievedPaths: [] as string[],
   verifyCalls: 0,
@@ -59,6 +59,7 @@ vi.mock('../electron/main/services/chat-runtime', () => ({
     messages: Array<{ role: string; content: string }>
     builtinJsonSchema?: Record<string, unknown>
     sessionKey?: string
+    reasoning?: 'off'
     onReasoning?: (text: string) => void
     onNativeToolCalls?: (calls: Array<{ id: string; name: string; arguments: string }>) => void
   }) {
@@ -70,6 +71,7 @@ vi.mock('../electron/main/services/chat-runtime', () => ({
       })
     }
     harness.requestModes.push({
+      reasoning: options.reasoning,
       constrained: Boolean(options.builtinJsonSchema),
       sessionKey: options.sessionKey
     })
@@ -1103,6 +1105,22 @@ describe('chat agent complex smoke test', () => {
     expect(harness.replies).toHaveLength(0)
   })
 
+  it('recovers a reasoning-only enhancement turn and resets the override after the tool call', async () => {
+    harness.reasoning.push('Thinking about the change')
+    harness.replies.push('', JSON.stringify({ name: 'read_file', path: 'src/retry.ts' }),
+      JSON.stringify({ name: 'search_replace', path: 'src/retry.ts', old_string: 'MAX_RETRIES = 3', new_string: 'MAX_RETRIES = 4' }),
+      'DONE: Updated the retry limit in src/retry.ts to four.')
+    const events = await drain(runAgentWithWorkspaceTools({
+      workspacePath, settings: getDefaults(), model: 'test-provider-model',
+      messages: [{ role: 'assistant', content: 'Increase MAX_RETRIES to four in src/retry.ts.' },
+        { role: 'user', content: 'implement those enhancements' }], temperature: 0,
+      getSecret: () => null, mode: 'agent', turnPlan: fullEditPlan(), mcp: 'off'
+    }))
+    expectCompleted(events)
+    expect(harness.requestModes.filter(p => p.reasoning === 'off')).toHaveLength(1)
+    expect(readFileSync(join(workspacePath, 'src/retry.ts'), 'utf8')).toContain('MAX_RETRIES = 4')
+  })
+
   it('offers a typed empty-response retry only before any tool has run', async () => {
     harness.replies.push('', '', '')
     const events = await drain(runAgentWithWorkspaceTools({
@@ -1123,6 +1141,7 @@ describe('chat agent complex smoke test', () => {
       temperature: 0, getSecret: () => null, mode: 'agent', turnPlan: fullEditPlan(), mcp: 'off'
     }))
     expect(events).toContainEqual({ type: 'reasoning', text: reasoning })
+    expect(harness.requestModes[1]?.reasoning).toBe('off')
     expect(harness.prompts[1]).toContain('stopped after reasoning')
     expect(harness.prompts.every((prompt) => !prompt.includes(reasoning))).toBe(true)
     expect(lastAnswer(events)).toContain('produced reasoning but did not return an answer or tool call')

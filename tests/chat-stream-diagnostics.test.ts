@@ -168,7 +168,7 @@ describe('chat:stream on a scripted diagnostics transport', () => {
     ).toBe(true)
     expect(turn.of('chat:diff')).toEqual([])
     expect(turn.of('chat:answer').at(-1)?.chunk).toContain('src/divide.ts')
-    expect(turn.of('chat:done')).toEqual([{ requestId: turn.requestId, incomplete: false }])
+    expect(turn.of('chat:done')).toEqual([{ requestId: turn.requestId, revision: expect.any(Number), incomplete: false }])
   })
 
   it('FR-010: keeps JSON and named objects visible in the posted answer', async () => {
@@ -211,7 +211,7 @@ describe('chat:stream on a scripted diagnostics transport', () => {
   it('preserves a missing-project explanation instead of posting routing text as the answer', async () => {
     const turn = await scriptedTurn('Review the Airbnb website and recommend 5 improvements', {})
     expect(turn.calls).toEqual([])
-    expect(turn.of('chat:done')).toEqual([{ requestId: turn.requestId, incomplete: true }])
+    expect(turn.of('chat:done')).toEqual([{ requestId: turn.requestId, revision: expect.any(Number), incomplete: true }])
     const answer = String(turn.of('chat:answer').at(-1)?.chunk)
     const thinking = turn
       .of('chat:thinking')
@@ -250,7 +250,7 @@ describe('chat:stream on a scripted diagnostics transport', () => {
       'src/divide.ts'
     ])
     expect(turn.of('chat:outcome')[0]).toMatchObject({ verdict: 'supported' })
-    expect(turn.of('chat:done')).toEqual([{ requestId: turn.requestId, incomplete: false }])
+    expect(turn.of('chat:done')).toEqual([{ requestId: turn.requestId, revision: expect.any(Number), incomplete: false }])
 
     expect(readFileSync(join(workspace, 'src/divide.ts'), 'utf8')).toContain(
       'if (right === 0) return 0'

@@ -1,4 +1,4 @@
-import { RequestLifecycle, requestStream, reduceRequestStream } from '../src/shared/request-stream'
+import { PendingStream, RequestLifecycle, requestStream, reduceRequestStream } from '../src/shared/request-stream'
 import { randomUUID } from 'crypto'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -267,4 +267,26 @@ it('keeps phase revisions separate across tabs and fences a late lookup after te
   expect(ledger.get('other')?.stage).toBe('queued')
   publish('chat:done', { requestId: id })
   await flushChatJobs()
+})
+
+it('does not reapply effects or stale terminal revisions after restoring a snapshot', () => {
+  const requests = new RequestLifecycle()
+  requests.phase('a', 'approval', 15)
+  expect(requests.observe('a', 14)).toBe(false)
+  expect(requests.observe('a', 16)).toBe(true)
+  expect(requests.get('a')?.stage).toBe('awaiting-user')
+  expect(requests.observe('a', 16)).toBe(false)
+  expect(requests.advance('a', 'terminal', 15)).toBe(false)
+  expect(requests.advance('a', 'terminal', 17)).toBe(true)
+  expect(requests.observe('a', 18)).toBe(false)
+  expect(requests.observe('b', 1)).toBe(true)
+})
+
+it('overlaps a snapshot with a live suffix without duplicating or crossing chats', () => {
+  const lookup = new PendingStream()
+  for (const requestId of ['a', 'b'])
+    for (const streamSequence of [1, 2, 2])
+      lookup.record({ requestId, streamSequence, type: 'answer', chunk: requestId + streamSequence })
+  expect(lookup.restore('a', 'a1', 1).answer).toBe('a1a2')
+  expect(lookup.restore('b', 'b1b2', 2).answer).toBe('b1b2')
 })
