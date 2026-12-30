@@ -25,7 +25,7 @@ import type {
 import { appResourcePath, userDataRoot } from './paths'
 import { isPathInside, resolveInWorkspace } from './workspace-fs'
 import { acquireInferenceLease } from './inference-governor'
-import { disposeRuntime } from './builtin-model'
+import { disposeRuntime } from './local-runtime'
 import { inferenceDevice } from './inference-device'
 
 const ManifestSchema = z.object({

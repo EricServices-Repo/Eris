@@ -19,7 +19,11 @@ const server = createServer((req, res) => {
     localStorage.setItem('test', 'Leaked')
     document.querySelector('form').onsubmit = event => {
       event.preventDefault()
-      document.querySelector('p').innerText = 'Sent ' + document.querySelector('input').value + ' ' + document.querySelector('select').value
+      const name = document.querySelector('input').value
+      const color = document.querySelector('select').value
+      ${req.url === '/partial' ? "document.querySelector('p').innerText = 'Sent ' + name"
+        : req.url === '/alternate' ? "document.querySelector('p').textContent = ['Sent', name, color].join(' ')"
+          : "document.querySelector('p').innerText = 'Sent ' + name + ' ' + color"}
     }
     ${req.url === '/broken' ? "throw Error('fixture failure')" : ''}
     </script>`)
@@ -33,6 +37,21 @@ async function main() {
   await run('open', { url: url + '/broken' })
   assert.match(await run('console'), /fixture failure/)
   await assert.rejects(run('verify', { text: 'Contact us' }), /fixture failure/)
+  // The same interactions must reject an apparently successful but partial
+  // form submission and accept an alternate implementation.
+  for (const route of ['/partial', '/alternate']) {
+    await run('open', { url: url + route })
+    const page = await run('snapshot')
+    const target = tag => page.split('\n').find(line => line.includes('] ' + tag)).split(']')[0].slice(1)
+    await assert.rejects(run('verify', { text: 'Sent Ada Green' }), /missing/)
+    await run('type', { ref: target('INPUT'), value: 'Ada' })
+    await run('select', { ref: target('SELECT'), value: 'Green' })
+    await run('click', { ref: target('BUTTON') })
+    if (route === '/partial') {
+      await run('verify', { text: 'Sent Ada' })
+      await assert.rejects(run('verify', { text: 'Sent Ada Green' }), /missing/)
+    } else await run('verify', { text: 'Sent Ada Green' })
+  }
   await run('open', { url })
   const snapshot = await run('snapshot')
   assert.match(snapshot, /Contact us/)

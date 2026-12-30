@@ -1,5 +1,5 @@
 import type { AppSettings } from '../../../../src/shared/settings-schema'
-import { isNativeGgufRef } from '../builtin-model'
+import { isNativeGgufRef } from '../local-runtime'
 import { reasoningShown, streamModelChat, type OpenAIToolDef } from '../chat-runtime'
 import type { ModelPurpose } from '../model-transport'
 import { splitLeadingReasoning } from '../reasoning-split'

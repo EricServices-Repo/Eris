@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, readdirSync, writeFileSync, readFileSync, rmSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { importLegacyFile, legacyModelNames } from '../electron/main/services/legacy-model-files'
+import { importLegacyFile, legacyFiles, legacyModelNames, trashLegacyFile } from '../electron/main/services/legacy-model-files'
 
 const base = mkdtempSync(join(tmpdir(), 'eris-import-'))
 const old = join(base, 'builtin')
@@ -31,3 +31,21 @@ if (process.env.ERIS_LEGACY_FIXTURE) {
     expect(readdirSync(old)).toEqual([name])
   }, 120000)
 }
+
+it('requires confirmation for a listed file and refuses a changed download', async () => {
+  mkdirSync(old, { recursive: true })
+  writeFileSync(join(old, name), 'old')
+  writeFileSync(join(old, 'other.gguf'), 'unrelated')
+  expect(legacyFiles(old)).toEqual([{ name, bytes: 3 }])
+  const trashed: string[] = []
+  const trash = async (path: string) => { trashed.push(path) }
+  await trashLegacyFile(old, name, async () => false, trash)
+  await trashLegacyFile(old, 'other.gguf', async () => true, trash)
+  await expect(trashLegacyFile(old, name, async () => {
+    writeFileSync(join(old, name), 'replacement')
+    return true
+  }, trash)).rejects.toThrow('changed during confirmation')
+  expect(trashed).toEqual([])
+  await trashLegacyFile(old, name, async () => true, trash)
+  expect(trashed).toEqual([join(old, name)])
+})

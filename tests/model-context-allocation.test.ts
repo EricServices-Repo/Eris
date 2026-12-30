@@ -28,9 +28,9 @@ vi.mock('../electron/main/services/gpu-accel', async (original) => ({
   ...(await original<object>()),
   lastGpuAccelStatus: () => (harness.vram === undefined ? null : { vramBudgetBytes: harness.vram })
 }))
-vi.mock('../electron/main/services/builtin-model', async (original) => {
-  const actual = await original<typeof import('../electron/main/services/builtin-model')>()
-  return { ...actual, findBuiltinEntry: () => harness.builtin }
+vi.mock('../electron/main/services/legacy-model-metadata', async (original) => {
+  const actual = await original<typeof import('../electron/main/services/legacy-model-metadata')>()
+  return { ...actual, findLegacyEntry: () => harness.builtin }
 })
 
 import {

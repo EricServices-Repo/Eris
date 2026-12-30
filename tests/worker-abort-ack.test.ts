@@ -45,9 +45,9 @@ describe('waitForJobEnd', () => {
 })
 
 describe('local stream waits for the worker before returning the lease', () => {
-  const source = readFileSync('electron/main/services/builtin-model.ts', 'utf8')
+  const source = readFileSync('electron/main/services/local-runtime.ts', 'utf8')
   const stream = source.slice(
-    source.indexOf('async function* streamBuiltinChatViaWorker'),
+    source.indexOf('async function* streamLocalChatViaWorker'),
     source.indexOf('type WarmResult')
   )
 

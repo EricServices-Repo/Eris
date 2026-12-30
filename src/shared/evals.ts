@@ -48,6 +48,7 @@ export const EvalCheckSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('route_reachability'),
+    requireNew: z.boolean().optional(),
     path: SandboxPathSchema,
     start: z.string().min(1).max(512),
     destinations: z.array(z.string().min(1).max(512)).min(1).max(64)

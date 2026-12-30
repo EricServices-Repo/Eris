@@ -69,6 +69,7 @@ export interface BackgroundJob {
   /** Absent on jobs saved before trees were budgeted. */
   tree?: TaskTree
   treeUsage?: TaskTreeUsage
+  recoveryCounts?: Partial<Record<'progress' | 'empty' | 'adaptation' | 'verification', number>>
   /** Set when a job first runs: a job that never ran spends none of its tree's budget. */
   startedAt?: string
   /** The limit that stopped this job or refused its delegation. */

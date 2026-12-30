@@ -47,7 +47,7 @@ vi.mock('../electron/main/services/local-model', async (original) => ({
       : null,
   resolveExactLocalRef: (m: string) => (h.localRefs.includes(m) ? m : null)
 }))
-vi.mock('../electron/main/services/builtin-model', async (original) => ({
+vi.mock('../electron/main/services/local-runtime', async (original) => ({
   ...(await original<object>()),
   isExactBuiltinReady: (m: string) => m === 'builtin:composer-lite',
   resolveExactBuiltinRef: (m: string) => (m === 'builtin:composer-lite' ? m : null),

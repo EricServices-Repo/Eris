@@ -18,7 +18,7 @@ import {
   discoverNativeContextWindow,
   nativeContextWindow
 } from '../electron/main/services/native-context'
-import { contextPlan } from '../electron/main/services/builtin-model'
+import { contextPlan } from '../electron/main/services/local-runtime'
 import { findLocalEntry, localModelFilePath, localEntryAsBuiltin } from '../electron/main/services/local-model'
 import { prepareModelWindows } from '../electron/main/services/ollama-runtime'
 import { getDefaults } from '../electron/main/services/settings'

@@ -1,6 +1,6 @@
 import { isLoopbackUrl } from '../../../src/shared/model-destination'
 import { CONNECT_MODEL_MESSAGE } from '../../../src/shared/model-setup'
-import { migrateRetiredModel } from '../../../src/shared/legacy-model-ref'
+import { migrateRetiredModel, isLegacyModelRef } from '../../../src/shared/legacy-model-ref'
 import {
   connectionModelRef,
   isErisCloudConnection,
@@ -14,7 +14,6 @@ import type {
   ModelInfo,
   ModelsStatus
 } from '../../../src/shared/settings-schema'
-import { isBuiltinRef } from './builtin-model'
 import { getLocalStatuses, isLocalRef } from './local-model'
 import { listOpenAIModels } from './openai-compatible'
 import { getGpuAccelStatus } from './gpu-accel'
@@ -53,7 +52,7 @@ function lightConnectionSnapshot(
     // Optimistic: listed models are usable without a live probe (chat send / boot).
     connections.push({ ...conn, reachable: true })
     for (const name of conn.models) {
-      if (isBuiltinRef(name) || isLocalRef(name)) continue
+      if (isLegacyModelRef(name) || isLocalRef(name)) continue
       models.push({
         name: connectionModelRef(conn, name),
         source: 'connection',
@@ -125,7 +124,7 @@ export async function getModelsStatus(
         }
         const discovered: ModelInfo[] = []
         for (const name of names) {
-          if (isBuiltinRef(name) || isLocalRef(name)) continue
+          if (isLegacyModelRef(name) || isLocalRef(name)) continue
           discovered.push({
             name: connectionModelRef(conn, name),
             source: 'connection',
@@ -192,7 +191,7 @@ export function resolveConnectionForModel(
   model: string,
   hintConnectionId?: string | null
 ): ModelConnection | null {
-  if (isBuiltinRef(model)) return null
+  if (isLegacyModelRef(model)) return null
   if (isLocalRef(model)) {
     return {
       id: 'builtin',

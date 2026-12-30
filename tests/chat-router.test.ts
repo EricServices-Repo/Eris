@@ -2,8 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const ready = new Set<string>(['builtin:composer-lite', 'builtin:composer'])
 
-vi.mock('../electron/main/services/builtin-model', () => ({
-  isBuiltinRef: (m: string) => m.startsWith('builtin:'),
+vi.mock('../electron/main/services/local-runtime', () => ({
   isExactBuiltinReady: (m: string) => ready.has(m),
   resolveExactBuiltinRef: (m: string) => (ready.has(m) ? m : null)
 }))

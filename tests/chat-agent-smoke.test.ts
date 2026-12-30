@@ -1,3 +1,4 @@
+import { TaskRunBudget } from '../electron/main/services/agent/progress-policy'
 import { setWorkspaceTrusted } from '../electron/main/services/workspace-trust'
 import { acquireProjectWrite } from '../electron/main/services/agent/task-scheduler'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -83,14 +84,11 @@ vi.mock('../electron/main/services/chat-runtime', () => ({
 }))
 
 // The transport is scripted: model readiness must not depend on local downloads.
-vi.mock('../electron/main/services/builtin-model', async () => {
-  const actual = await vi.importActual<typeof import('../electron/main/services/builtin-model')>(
-    '../electron/main/services/builtin-model'
-  )
+vi.mock('../electron/main/services/legacy-model-metadata', async (original) => {
+  const actual = await original<typeof import('../electron/main/services/legacy-model-metadata')>()
   return {
-    ...actual,
-    findBuiltinEntry: (ref: string) => {
-      const entry = actual.findBuiltinEntry(ref)
+    findLegacyEntry: (ref: string) => {
+      const entry = actual.findLegacyEntry(ref)
       return entry && harness.allocatedContext
         ? {
             ...entry,
@@ -101,6 +99,14 @@ vi.mock('../electron/main/services/builtin-model', async () => {
           }
         : entry
     },
+  }
+})
+vi.mock('../electron/main/services/local-runtime', async () => {
+  const actual = await vi.importActual<typeof import('../electron/main/services/local-runtime')>(
+    '../electron/main/services/local-runtime'
+  )
+  return {
+    ...actual,
     warmLocalInference: async (
       ...[, ref, signal, foreground]: Parameters<typeof actual.warmLocalInference>
     ) => {
@@ -169,7 +175,8 @@ vi.mock('../electron/main/services/code-index', () => ({
 }))
 
 import { runAgentWithWorkspaceTools } from '../electron/main/services/agent/loop'
-import { planInitialChatTurn, resolveChatTurnContract } from '../electron/main/services/chat-turn'
+import { saveTask, previousTask } from '../electron/main/services/task-store'
+import { completeChatTurnTask, planInitialChatTurn, resolveChatTurnContract } from '../electron/main/services/chat-turn'
 
 import { clearLoadedModel, recordLoadedModel } from '../electron/main/services/model-runtime'
 import { resolveModelCapabilities } from '../electron/main/services/model-capabilities'
@@ -381,6 +388,52 @@ describe('chat agent complex smoke test', () => {
     expect(harness.prompts).toHaveLength(1)
     expect(harness.verifyCalls).toBe(0)
   })
+  it('continues only the two outstanding writes after cancellation and durable reload (#455)', async () => {
+    const settings = getDefaults()
+    settings.agent.helperCalls = 'off'
+    const threadId = 'resume-smoke'
+    const input = { requestId: 'before-stop', threadId, workspacePath, settings,
+      text: 'Create src/booking.ts, src/calendar.ts and src/registration.ts',
+      model: 'test-provider-model', mode: 'agent' as const, history: [], getSecret: () => null }
+    const { task, plan } = await resolveChatTurnContract(input, await planInitialChatTurn(input))
+    const write = (name: string) => JSON.stringify({ name: 'write_file', path: 'src/' + name + '.ts',
+      content: '/** Store validated bookings in the scheduling application. */\nexport function ' + name +
+        '(value: string) {\n  if (!value.trim()) throw new Error("Missing value")\n  return value.trim()\n}\n' })
+    const controller = new AbortController()
+    harness.receiptAfterWrite = () => controller.abort()
+    harness.replies.push(JSON.stringify({ name: 'tree', path: '.' }), write('booking'))
+    const changed = new Set<string>()
+    const run = async () => {
+      for await (const event of runAgentWithWorkspaceTools({ ...input, turnPlan: plan, mcp: 'off',
+        messages: [{ role: 'user', content: input.text }], temperature: 0, signal: controller.signal }))
+        if (event.type === 'progress') for (const path of event.filesTouched ?? []) changed.add(path)
+    }
+    await expect(run()).rejects.toMatchObject({ name: 'AbortError' })
+    expect([...changed]).toEqual(['src/booking.ts'])
+    const original = readFileSync(join(workspacePath, 'src/booking.ts'), 'utf8')
+    saveTask(completeChatTurnTask(task, { answer: '', terminal: 'stopped', changedFiles: [...changed] }))
+    expect(previousTask(task.scope.workspaceRoot, threadId)?.result?.terminal).toBe('stopped')
+    const next = { ...input, text: 'Continue the remaining files.', requestId: 'after-stop' }
+    const resumed = await resolveChatTurnContract(next, await planInitialChatTurn(next))
+    expect(resumed.task.requested?.targetFiles).toEqual(['src/calendar.ts', 'src/registration.ts'])
+    expect(resumed.task.authority.execute).toBe('none')
+    let writes = 0
+    harness.receiptAfterWrite = () => { writes++ }
+    harness.replies.push(JSON.stringify({ name: 'tree', path: '.' }), write('calendar'), write('registration'),
+      'DONE: Added src/calendar.ts and src/registration.ts. No commands were run.')
+    const continued = await drain(runAgentWithWorkspaceTools({ ...next, turnPlan: resumed.plan, mcp: 'off',
+      messages: [{ role: 'user', content: next.text }], temperature: 0 }))
+    expect(writes).toBe(2)
+    expect(harness.verifyCalls).toBe(0)
+    expect(lastAnswer(continued)).toContain('does not allow commands')
+    expect(lastAnswer(continued)).toContain('only the syntax')
+    expect(continued).toContainEqual(expect.objectContaining({ type: 'syntax-check',
+      check: expect.objectContaining({ checked: 2, problems: 0 }) }))
+    expect(readFileSync(join(workspacePath, 'src/booking.ts'), 'utf8')).toBe(original)
+    for (const name of ['calendar', 'registration'])
+      expect(readFileSync(join(workspacePath, 'src/' + name + '.ts'), 'utf8')).toBe(JSON.parse(write(name)).content)
+  })
+
   it('runs a file-generation follow-up through intake and actually creates every requested file', async () => {
     const settings = getDefaults()
     const text = 'generate those files here in the project'
@@ -892,7 +945,23 @@ describe('chat agent complex smoke test', () => {
     harness.retrievedPaths = []
   })
 
+  it('does not let an inline child spend its parent’s last step twice', async () => {
+    const runBudget = new TaskRunBudget(1)
+    expect(runBudget.reserveStep()).toBe(true)
+    const events = await drain(runAgentWithWorkspaceTools({
+      workspacePath, runBudget, settings: getDefaults(), model: 'test-provider-model',
+      messages: [{ role: 'user', content: 'Update the retry limit to four.' }],
+      temperature: 0, getSecret: () => null, mode: 'agent', turnPlan: fullEditPlan(),
+      delegationDepth: 1, mcp: 'off'
+    }))
+    expect(harness.prompts).toHaveLength(0)
+    expect(lastAnswer(events)).toContain('shared model step budget is exhausted')
+    expect(runBudget.steps).toBe(1)
+    expect(readFileSync(join(workspacePath, 'src/retry.ts'), 'utf8')).toContain('MAX_RETRIES = 3')
+  })
+
   it('still bounds an irrecoverable model and reports the blocker once without fabricated edits', async () => {
+    const budget = new TaskRunBudget(600)
     harness.replies.push(
       ...Array.from(
         { length: 30 },
@@ -901,6 +970,7 @@ describe('chat agent complex smoke test', () => {
     )
     const events = await drain(
       runAgentWithWorkspaceTools({
+        runBudget: budget,
         workspacePath,
         settings: getDefaults(),
         model: 'test-provider-model',
@@ -919,6 +989,11 @@ describe('chat agent complex smoke test', () => {
     expect(lastAnswer(events)).not.toMatch(/Stopped after|What I did:/)
     expect(lastAnswer(events).match(/couldn’t complete/g)).toHaveLength(1)
     expect(harness.prompts.length).toBeLessThan(20)
+    expect(budget.snapshot()).toMatchObject({ recoveries: 1, fileStates: 0 })
+    expect(budget.rejections).toBeGreaterThan(0)
+    expect(budget.steps).toBe(harness.prompts.length)
+    expect(lastAnswer(events)).toContain(budget.steps + ' model steps')
+    expect(lastAnswer(events)).toContain(budget.rejections + ' rejected replies')
     expect(
       harness.prompts.filter((prompt) => prompt.includes('The last attempts added no new evidence')).length
     ).toBeGreaterThan(0)

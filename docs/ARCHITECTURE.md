@@ -215,7 +215,7 @@ Per turn, history gets about 10% of the input budget in Agent mode (37.5% for to
 | Agent loop and helpers | `electron/main/services/agent/` (`loop.ts`, `stream.ts`, `compaction.ts`, `mid-run-adapt.ts`, `tool-gateway.ts`) |
 | Model transport | `electron/main/services/chat-runtime.ts`, `model-protocol.ts`, `openai-compatible.ts`, `ollama-chat.ts` |
 | Model selection and catalog | `electron/main/services/auto-model-policy.ts`, `model-catalog.ts` |
-| Local runtime | `electron/main/services/builtin-model.ts`, `electron/main/llama-worker.ts`, `inference-governor.ts` |
+| Local runtime | `electron/main/services/local-runtime.ts`, `electron/main/llama-worker.ts`, `inference-governor.ts` |
 | Tools | `electron/main/services/tool-registry.ts`, `agent/execute-tool.ts` |
 | Chat UI | `src/hooks/useChatSession.ts`, `src/features/chat/` |
 | Roles | `resources/agents.json` |

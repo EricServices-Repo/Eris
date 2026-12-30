@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { residentTokenizerId, tokenizeWithLoadedModel } from '../builtin-model'
+import { residentTokenizerId, tokenizeWithLoadedModel } from '../local-runtime'
 import { nativeEntry } from '../model-capabilities'
 import { loadedModelFacts } from '../model-runtime'
 

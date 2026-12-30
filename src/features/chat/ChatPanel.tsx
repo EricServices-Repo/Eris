@@ -1,3 +1,4 @@
+import { completionCheckNotes } from '@/shared/task-contract'
 import { isLegacyModelRef } from '@/shared/legacy-model-ref'
 import { ChatLiveActivity } from './ChatLiveActivity'
 import { MAX_QUEUED_MESSAGES } from '@/shared/chat-queue'
@@ -227,6 +228,8 @@ export const HistoricalMessages = memo(function HistoricalMessages({
                 <ImageMessage key={asset.id} asset={asset} />
               ))}
               {message.role === 'assistant' && <OutcomeNote message={message} />}
+              {message.role === 'assistant' && completionCheckNotes(message.contextResult?.completion)
+                .map(note => <p key={note} className="message-outcome" role="note">{note}</p>)}
               {Boolean(message.contextResult?.completion?.requirements?.length) && (
                 <details className="message-details">
                   <summary>Requested work</summary>
@@ -900,6 +903,10 @@ export function ChatPanel({
       setLaunching(false)
     }
   }
+  const latest = activeThread?.messages[activeThread.messages.length - 1]
+  const result = latest?.role === 'assistant' ? latest.contextResult : undefined
+  const remaining = result && ['stopped', 'incomplete'].includes(result.terminal) &&
+    result.completion?.persistence === 'saved' ? result.completion.remainingFileCount ?? 0 : 0
   const queueSaving = useRef(false)
   const submit = async () => {
     const text = draft.trim()
@@ -1182,6 +1189,16 @@ export function ChatPanel({
                 retryAgents={retryAgents}
                 streaming={streaming}
               />
+              {remaining > 0 && !streaming && !history?.gap && chatMode === 'agent' && !restricted &&
+                !draft && !attachments.length && !activeSkills.length && (
+                  <div className="composer-policy">
+                    <button type="button" className="btn" onClick={() => {
+                      setDraft('Continue the remaining files.')
+                      textareaRef.current?.focus()
+                    }}>Draft continuation</button>
+                    <span>{remaining} {remaining === 1 ? 'file remains' : 'files remain'}. Eris will recheck the files when you send.</span>
+                  </div>
+                )}
               {blockedReason && onRerouteLast && !streaming && (
                 <label className="message-details">
                   Retry with another model{' '}

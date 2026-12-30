@@ -1,5 +1,5 @@
 import { CHARS_PER_TOKEN, NON_ASCII_CHARS_PER_TOKEN } from '../../../../src/shared/token-estimate'
-import { isNativeGgufRef } from '../builtin-model'
+import { isNativeGgufRef } from '../local-runtime'
 import {
   compileTaskContext,
   contextCandidates,

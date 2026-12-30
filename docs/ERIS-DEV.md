@@ -27,6 +27,8 @@ Sources: [import](../electron/dev/questions.ts), [runs](../electron/dev/runs.ts)
 
 Each record distinguishes boundary reachability, request coherence, inference status and answer-quality status. Capture-only records have no model response; live records contain bounded model output, inference timing and termination/error data. `answerQuality` remains `not-evaluated` until independent review/oracles provide separate evidence. A visually plausible answer or reported DONE is not a verified patch.
 
+Use `route_reachability` with a relative `path`, a `start` route and a list of `destinations` to check a JSON route map. Each key names a route and its array lists outgoing links. For additions to a valid existing map, set `requireNew` to true and list only newly requested destinations. The check requires each destination to become reachable during the turn. A missing or invalid baseline fails. Static route checks do not establish that a browser form works. The separate Electron browser fixture submits a form and checks its visible result against partial and alternative implementations.
+
 Scenario authors can add a `typescript_compile` check with an explicit `files` list and a `json_fields` check with a sandbox file path and expected field values. Use `json_shape` to require JSON field types and minimum array or string lengths when several valid outputs are possible. Use an empty field path for the document root or numeric segments for array indices. To verify a state change, use `json_transition` with a sandbox path, a `field` path, and explicit `from` and `to` values. It compares the snapshot captured immediately before the turn to the final artifact. The compiler reads the declared artifacts and its bundled standard library. These checks read artifacts in the sandbox and do not execute generated code or use the answer as evidence.
 
 
@@ -50,7 +52,7 @@ Native GGUF inference uses the same utility-process implementation as Eris, incl
 
 Live model discovery reads Eris's saved model-connection configuration. Main resolves the chosen credential through the credential abstraction; stored secrets are never returned through IPC or included in manifests. Temporary custom endpoint credentials are session-scoped and must be reconnected after restart. Capture-only settings remove connections and carry a simulated marker; losing the scripted scope must fail instead of reaching a provider or loading a model.
 
-Sources: [dev model selection](../electron/dev/models.ts), [native runtime](../electron/main/services/builtin-model.ts), [credentials](../electron/main/services/credential-store.ts).
+Sources: [dev model selection](../electron/dev/models.ts), [native runtime](../electron/main/services/local-runtime.ts), [credentials](../electron/main/services/credential-store.ts).
 
 ## Persistence and exports
 

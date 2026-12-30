@@ -96,7 +96,7 @@ Source/control/policy changes revoke selected units and potentially derived subs
 
 Remaining boundary: a background child outliving the parent's lease, restarting, or losing its scope does not have a persistent derivation/source graph. #256 remains open; request scopes alone do not solve that lifecycle.
 
-Sources: [destination](../electron/main/services/model-destination.ts), [leases](../electron/main/services/memory-dispatch.ts), [transport](../electron/main/services/chat-runtime.ts), [native runtime](../electron/main/services/builtin-model.ts).
+Sources: [destination](../electron/main/services/model-destination.ts), [leases](../electron/main/services/memory-dispatch.ts), [transport](../electron/main/services/chat-runtime.ts), [native runtime](../electron/main/services/local-runtime.ts).
 
 ## Tool journal, eviction and pull
 

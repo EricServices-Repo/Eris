@@ -108,7 +108,7 @@ Inline child intent comes from the assignment. A writable specialist no longer t
 
 ## Completion evidence
 
-For an incomplete explicit file request, a follow-up such as “Finish the remaining files” resumes the pending targets of the same project. The resumed task can edit only those paths and has no shell or external-effect authority. Recommendation semantics still require separate evidence.
+After a stopped or incomplete explicit file request, choose **Draft continuation** in Agent mode and review the draft before sending it. The action appears for a saved file receipt when the composer is empty. You can also type “Finish the remaining files” in the same thread. Sending starts a new turn under the current permissions and model policy. Eris rechecks the project and all original file identities, including files completed before earlier stops. If any changed, inspect them and start a fresh request. The resumed task can edit only those paths and has no shell or external-effect authority. Recommendation semantics still require separate evidence.
 
 For explicit file-generation requests, every required file must be present, nonempty, inside the selected project and observed in this run. A file with the same basename elsewhere cannot satisfy it. A removed file no longer counts even if an earlier mutation receipt named it. Reads of already-correct files can establish presence without gratuitous writes; semantic correctness remains subject to the existing verification and semantic checks.
 
@@ -230,4 +230,10 @@ The orchestrator is displayed as **Agent**. Its persisted agent ID remains `comp
 
 While a reply is streaming, the app saves the queued text, attachments, skills, mode and model selection in the main process with the original workspace, chat, and request ID. The selected chat can continue its queue after a successful reply. After stopping, switching chats, or reloading, return to that chat and select **Send next**. Removing an item cancels it before admission. A retry of an already admitted item reuses the existing job and transcript entry.
 
-Verification evidence records an empty or entirely skipped test suite as skipped. A failing command remains failed when its output merely mentions the absence of tests. Typechecks and unscoped test commands record project-level evidence.
+Verification evidence records an empty or entirely skipped test suite as skipped. A failing command remains failed when its output merely mentions the absence of tests. Typechecks and unscoped test commands record project-level evidence. The transcript displays syntax and structure checks, project checks and preview observations independently. A later edit invalidates earlier checks. When commands are disabled, neither periodic nor final project scripts may run. The agent can still parse supported changed files and reports that limitation.
+
+### Shared agent limits
+
+An inline specialist uses its parent's remaining model steps. Background jobs reserve a step against the persisted task tree before the model starts, so concurrent siblings cannot spend the same final step. The normal tree limit is 600 model steps. Evaluations can set a smaller limit. Existing wall-clock deadlines still apply.
+
+The task tree shares one no-progress recovery window, two retries for empty responses, two adaptation attempts and two verification retries. A rejected reply consumes a model step without adding evidence. A stalled run reports why it stopped and the model step, requested tool call and rejected reply counts for its run and inline specialists. The task ledger records elapsed time, observations and changed file states separately. These counters describe the agent loop. They exclude routing and evaluation helpers.

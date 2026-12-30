@@ -1,6 +1,6 @@
+import { isLegacyModelRef } from '../../../src/shared/legacy-model-ref'
 import type { AppSettings } from '../../../src/shared/settings-schema'
 import { HASH_EMBEDDING_SPACE, type EmbeddingSpace } from '../../../src/shared/embedding-space'
-import { isBuiltinRef } from './builtin-model'
 import { resolveConnectionForModel } from './model-catalog'
 import { hashEmbed, normalize } from './hash-embeddings'
 export { EMBED_DIMS, tokenize, hashEmbed, normalize, cosine } from './hash-embeddings'
@@ -40,7 +40,7 @@ export async function embedText(
     return local('policy-disabled')
   const model = settings.intelligence.embeddingModel.trim()
   const connection =
-    model && !isBuiltinRef(model) ? resolveConnectionForModel(settings, model) : null
+    model && !isLegacyModelRef(model) ? resolveConnectionForModel(settings, model) : null
   if (!connection || connection.type !== 'openai-compatible' || !connection.baseUrl)
     return local('not-configured')
   const timeout = new AbortController()

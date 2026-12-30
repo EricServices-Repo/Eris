@@ -1,6 +1,6 @@
 import { recordNativeLatency } from '../model-latency'
 import type { AppSettings } from '../../../../src/shared/settings-schema'
-import { isNativeGgufRef, warmLocalInference } from '../builtin-model'
+import { isNativeGgufRef, warmLocalInference } from '../local-runtime'
 import { activeDiagnosticsScope, assertProviderCallAllowed } from '../model-transport'
 import { reportChatActivity } from '../chat-activity'
 import { resolveModelCapabilities } from '../model-capabilities'

@@ -1,4 +1,4 @@
-import * as builtin from '../electron/main/services/builtin-model'
+import * as builtin from '../electron/main/services/local-runtime'
 import { recordLoadedModel, clearLoadedModel } from '../electron/main/services/model-runtime'
 import { modelTokenizer } from '../electron/main/services/agent/token-count'
 import { afterEach, describe, expect, it, vi } from 'vitest'

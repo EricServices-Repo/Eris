@@ -11,6 +11,7 @@ type Delegate = (req: {
   handoff: unknown
 }) => Promise<{ ok: boolean; detail: string; childJobId?: string }>
 type Run = {
+  runBudget: import('../electron/main/services/agent/progress-policy').TaskRunBudget
   jobId: string
   signal: AbortSignal
   onDelegate: Delegate
@@ -248,6 +249,25 @@ describe('model work across the tree', () => {
     step: value,
     actionLog: [],
     filesTouched: []
+  })
+
+  it('reserves shared steps and only one recovery before children report progress', async () => {
+    const claims: boolean[] = []
+    h.agent = async function* (run) {
+      claims.push(run.runBudget.reserveStep(), run.runBudget.reserveRecovery())
+      for (const kind of ['empty', 'verification', 'adaptation'] as const)
+        claims.push(run.runBudget.reserveRecovery(kind, 1))
+      if (run.agentId === 'a') {
+        await tell(run, 'b', 'Second')
+        await run.onAwaitChildren(5000)
+      }
+      yield step(0)
+    }
+    const start = root()
+    await quiet()
+    expect(claims).toEqual([true, true, true, true, true, true, false, false, false, false])
+    expect(job(start.id).step).toBe(1)
+    expect(job(start.id).treeUsage?.steps).toBe(2)
   })
 
   it('adds up steps across agents, each of which stays under the limit alone', async () => {
