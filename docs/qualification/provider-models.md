@@ -1,6 +1,6 @@
 # Provider model qualification
 
-Run the scripted provider setup matrix with `npx vitest run tests/model-switching.test.ts`. The agents qualification profile includes it. The six setups check foreground and background planning, helper destinations, resolved selection, child inheritance, bounded recovery and a real agent loop with scripted transport. Composer Lite background requests retain Auto-local. Without a local destination they fail before worktree creation. It uses no provider credentials.
+Run the scripted provider setup matrix with `npx vitest run tests/model-switching.test.ts`. The agents qualification profile includes it. The eight setups check foreground and background planning, helper destinations, resolved selection, child inheritance, bounded recovery and a real agent loop with scripted transport. The matrix includes both mixed policies and Auto-local with only provider connections. Once a task has used local state, recovery stays local. Composer Lite background requests retain Auto-local. Without a local destination they fail before worktree creation. It uses no provider credentials.
 
 ## Live acceptance
 
@@ -38,8 +38,8 @@ These declarations are not measured GPU allocations. Server errors and quotas re
 in force, and models removed from the refreshed Cloud catalog cannot be dispatched.
 
 Prompt packing still reserves space for output, tools and framing. History now
-scales with the usable input window (10% for Agent, 37.5% for Chat), without the
-former 16K/48K caps. Recall uses up to 15%, with a configurable ceiling up to
+uses 37.5% of usable Chat input. Agent history gets 10% of the first 32,768
+input tokens and 20% of additional input. Recall uses up to 15%, with a configurable ceiling up to
 131,072 estimated tokens and up to 256 relevant excerpts. Saved lower recall
 ceilings are preserved; raise Recalled context token ceiling in Memory settings
 when needed. This does not send every stored conversation or file automatically.

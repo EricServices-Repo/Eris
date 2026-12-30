@@ -408,6 +408,8 @@ describe('provider setups at the production chat boundary', () => {
     { name: 'one provider', local: 0, remote: 1, policy: 'auto-any' },
     { name: 'two providers', local: 0, remote: 2, policy: 'auto-any' },
     { name: 'mixed, local policy', local: 1, remote: 2, policy: 'auto-local' },
+    { name: 'mixed, any policy', local: 1, remote: 2, policy: 'auto-any' },
+    { name: 'providers excluded by local policy', local: 0, remote: 2, policy: 'auto-local' },
     { name: 'no model', local: 0, remote: 0, policy: 'auto-any' }
   ])('routes, delegates and bounds recovery with $name', async ({ local, remote, policy }) => {
     h.localRefs = ['local:worker', 'local:alternate'].slice(0, local)
@@ -423,7 +425,7 @@ describe('provider setups at the production chat boundary', () => {
     const eligible = policy === 'auto-local' ? h.localRefs : [...h.localRefs, ...remoteRefs]
     const requests: ModelTransportRequest[] = []
     const text = 'Write a three-sentence story about a dog.'
-    const input = { requestId: `provider-matrix-${local}-${remote}`, workspacePath: root,
+    const input = { requestId: `provider-matrix-${policy}-${local}-${remote}`, workspacePath: root,
       settings: s, text, model: policy, mode: 'agent' as const, getSecret: () => null }
     await runInDiagnosticsScope({
       runId: input.requestId, mode: 'simulated', onBlockedEffect: () => {},
@@ -473,7 +475,9 @@ describe('provider setups at the production chat boundary', () => {
         ...input, plan, selectedModel: plan.models.tools, startingModel: plan.models.tools,
         goal: text, rerouteCount: 0, actionLog: [], filesTouched: []
       })
-      const alternatives = eligible.filter((model) => model !== plan.models.tools)
+      // Recovery must never move locally admitted state to a provider.
+      const alternatives = eligible.filter((model) => model !== plan.models.tools &&
+        (!h.localRefs.includes(plan.models.tools) || h.localRefs.includes(model)))
       if (alternatives.length) expect(alternatives).toContain(recovery.nextPlan?.models.tools)
       else expect(recovery.nextPlan).toBeUndefined()
       const answers: string[] = []
