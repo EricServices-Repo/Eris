@@ -180,7 +180,8 @@ export class ContextMemoryStore {
     this.generations.set(key, ++this.counter)
   }
   config: ContextMemorySettings = ContextMemorySettingsSchema.parse({})
-  constructor(private now = () => Date.now(), private onRevoke?: (key?: string) => void) {}
+  constructor(private now = () => Date.now(), private onRevoke?: (key?: string) => void,
+    private readonly offHeapText = false) {}
   configure(config: ContextMemorySettings) {
     const capacityGrew =
       config.maxMessages > this.config.maxMessages ||
@@ -590,7 +591,7 @@ export class ContextMemoryStore {
   }
   private trackRow(entry: ThreadEntry, row: RecordEntry) {
     const id = entry.firstRow + entry.records.length
-    row.message = sealContextText(row.message)
+    row.message = sealContextText(row.message, this.offHeapText)
     entry.records.push(row)
     entry.chunked ||= row.message.contextContentLength !== undefined
     entry.ordinalCounts.set(row.ordinal, (entry.ordinalCounts.get(row.ordinal) ?? 0) + 1)

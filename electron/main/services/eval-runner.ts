@@ -1,3 +1,4 @@
+import { isAutomaticModelSelection } from '../../../src/shared/model-execution'
 import { routingEvidenceKey } from './routing-evidence'
 import { randomUUID } from 'crypto'
 import {
@@ -415,7 +416,8 @@ export async function runEvalTask(options: {
   let toolCalls = 0
   let toolErrors = 0
   const toolsUsed = new Set<string>()
-  const agentId =
+  let resolvedModel = options.model
+  let agentId =
     options.turnPlan?.agentId ||
     options.task.agentId ||
     options.settings.agent.routing.fallbackAgentId ||
@@ -429,7 +431,7 @@ export async function runEvalTask(options: {
     taskTitle: options.task.title,
     source: options.source,
     intent: options.task.intent,
-    model: options.model,
+    model: resolvedModel,
     agentId,
     steps,
     toolCalls,
@@ -475,17 +477,43 @@ export async function runEvalTask(options: {
       })
     }
     options.onStatus?.(`Running ${options.task.id} on ${options.model}`)
+    let turnPlan = options.turnPlan
+    let messages: Parameters<typeof runAgentWithWorkspaceTools>[0]['messages'] = [
+      { role: 'user', content: options.task.prompt }
+    ]
+    if (!turnPlan && isAutomaticModelSelection(options.model)) {
+      const { planInitialChatTurn, resolveChatTurnContract, buildChatTurnMessages } = await import('./chat-turn')
+      const input = {
+        requestId: 'eval-' + randomUUID(), workspacePath: dest, settings: options.settings,
+        text: options.task.prompt, model: options.model, mode: options.task.mode,
+        manualAgentId: options.task.agentId, getSecret: options.getSecret, signal: deadline.signal
+      }
+      deadline.signal.throwIfAborted()
+      const initial = await planInitialChatTurn(input)
+      if (initial.error) throw new Error(initial.error)
+      turnPlan = (await resolveChatTurnContract(input, initial)).plan
+      if (turnPlan.error || !turnPlan.models.chat) throw new Error(turnPlan.error || 'No eligible evaluation model')
+      resolvedModel = turnPlan.models.chat
+      agentId = turnPlan.agentId
+      messages = buildChatTurnMessages(dest, options.settings, {
+        text: input.text, mode: input.mode, agentId, agentName: turnPlan.agentName,
+        skillIds: [], attachments: [], history: []
+      }, turnPlan, null)
+      options.onStatus?.('Auto selected ' + resolvedModel + ' for ' + agentId)
+      deadline.signal.throwIfAborted()
+    }
     const ended = await drainUntilStopped(
       runAgentWithWorkspaceTools({
         workspacePath: dest,
         settings: options.settings,
-        model: options.model,
-        messages: [{ role: 'user', content: options.task.prompt }],
+        model: resolvedModel,
+        messages,
         temperature: options.settings.models.temperature,
         signal: deadline.signal,
         getSecret: options.getSecret,
         mode: options.task.mode,
-        turnPlan: options.turnPlan,
+        turnPlan,
+        allowDelegate: false,
         mcp: 'off',
         maxEvaluationSteps: options.maxEvaluationSteps ?? 60,
         approveCommand: async (kind, command) => {

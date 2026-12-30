@@ -29,7 +29,7 @@ export type ProcessRanking = {
 
 /** This store lives only in the context utility. The caller never transfers a transcript. */
 export class ProcessRecallStore {
-  private store = new ContextMemoryStore()
+  private store = new ContextMemoryStore(undefined, undefined, true)
 
   clear(key?: string) {
     this.store.clear(key)
