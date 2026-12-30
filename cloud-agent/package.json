@@ -28,6 +28,8 @@
     "typescript": "^5.7.2"
   },
   "overrides": {
-    "simple-git": "^4.0.2"
+    "simple-git": "^4.0.2",
+    "tar": "8.2.3",
+    "cmake-js": "9.0.0"
   }
 }

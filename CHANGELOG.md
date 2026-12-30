@@ -3,6 +3,7 @@
 ## 0.7.18 — 2026-12-30
 
 - Fix undo checkpoints for language edits in macOS workspaces opened through a folder alias.
+- Update dependencies flagged by the desktop and retired worker audits, including the native build and archive tools.
 - The Windows x64 installers for this version are unsigned. Windows may display an unknown publisher warning.
 - The macOS Apple Silicon apps are ad hoc signed without Apple notarization. macOS may block opening the apps.
 
