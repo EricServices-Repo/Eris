@@ -450,3 +450,7 @@ export async function flushChatJobs(): Promise<void> {
 export function chatStreamSequence(id: string) {
   return jobs.get(id)?.streamSequence
 }
+
+export function chatEventSequence(id: string) {
+  return jobs.get(id)?.cursor
+}

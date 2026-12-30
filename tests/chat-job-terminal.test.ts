@@ -1,4 +1,4 @@
-import { requestStream, reduceRequestStream } from '../src/shared/request-stream'
+import { RequestLifecycle, requestStream, reduceRequestStream } from '../src/shared/request-stream'
 import { randomUUID } from 'crypto'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -242,5 +242,29 @@ it('limits chat summaries to the selected workspace and omits private transcript
   expect(item).not.toHaveProperty('answer')
   expect(item).not.toHaveProperty('events')
   finishChatJob(id, 'done')
+  await flushChatJobs()
+})
+
+it('keeps phase revisions separate across tabs and fences a late lookup after termination', async () => {
+  const ledger = new RequestLifecycle()
+  const id = await admitted()
+  const { sent, target } = renderer()
+  const publish = chatPublisher(id, target)
+  publish('chat:phase', { requestId: id, phase: 'queued' })
+  publish('chat:phase', { requestId: id, phase: 'approval' })
+  const revision = Number(sent[1][1].revision)
+  expect(revision).toBeGreaterThan(Number(sent[0][1].revision))
+  expect(ledger.phase(id, 'approval', revision)).toBe(true)
+  expect(ledger.phase(id, 'queued', Number(sent[0][1].revision))).toBe(false)
+  expect(ledger.advance(id, 'partial')).toBe(false)
+  expect(ledger.get(id)?.stage).toBe('awaiting-user')
+  expect(ledger.phase('other', 'queued', 1)).toBe(true)
+  expect(ledger.phase(id, 'generating', revision + 1)).toBe(true)
+  expect(ledger.advance(id, 'partial')).toBe(true)
+  expect(ledger.advance(id, 'terminal')).toBe(true)
+  expect(ledger.advance(id, 'terminal')).toBe(false)
+  expect(ledger.phase(id, 'generating', revision + 2)).toBe(false)
+  expect(ledger.get('other')?.stage).toBe('queued')
+  publish('chat:done', { requestId: id })
   await flushChatJobs()
 })
