@@ -127,6 +127,24 @@ function readOracleArtifact(root: string, path: string): string {
   return readFileSync(file, 'utf8')
 }
 
+/** Static route fixture only. Reject dangling links, including ones on cycles. */
+function reachableRoutes(body: string, start: string): Set<string> {
+  if (Buffer.byteLength(body) > 256 * 1024) throw new Error('Route map exceeds 256 KiB')
+  const graph = JSON.parse(body)
+  if (!graph || Array.isArray(graph) || typeof graph !== 'object')
+    throw new Error('Expected a route map')
+  const reachable = new Set([start])
+  for (const route of reachable) {
+    if (!Object.hasOwn(graph, route) || !Array.isArray(graph[route]))
+      throw new Error('Missing or invalid route ' + route)
+    for (const link of graph[route]) {
+      if (typeof link !== 'string' || !link.trim()) throw new Error('Invalid route link')
+      reachable.add(link)
+    }
+  }
+  return reachable
+}
+
 function jsonField(data: unknown, path: string[]): unknown {
   let value = data
   for (const key of path) {
@@ -204,17 +222,15 @@ function runCheck(workspacePath: string, check: EvalCheck, ctx: EvalContext): Ev
       case 'route_reachability': {
         // Fixture contract: a JSON object mapping each route to its outbound links.
         // Never execute a generated router or trust an answer's route list.
-        const graph = JSON.parse(readOracleArtifact(workspacePath, check.path))
-        if (!graph || Array.isArray(graph) || typeof graph !== 'object')
-          return fail(check, 'Expected a route map')
-        const reachable = new Set([check.start])
-        for (const route of reachable) {
-          if (!Object.hasOwn(graph, route) || !Array.isArray(graph[route]))
-            return fail(check, 'Missing or invalid route ' + route)
-          for (const link of graph[route]) {
-            if (typeof link !== 'string' || !link) return fail(check, 'Invalid route link')
-            reachable.add(link)
-          }
+        const reachable = reachableRoutes(readOracleArtifact(workspacePath, check.path), check.start)
+        if (check.requireNew) {
+          const before = ctx.beforeWorkspace
+          const key = normalize(check.path).split(sep).join('/')
+          if (!before || !Object.hasOwn(before, key))
+            return fail(check, 'Missing pre-turn route map for ' + check.path)
+          const prior = reachableRoutes(before[key]!, check.start)
+          const existing = check.destinations.filter(route => prior.has(route))
+          if (existing.length) return fail(check, 'Already reachable before the turn: ' + existing.join(', '))
         }
         const missing = check.destinations.filter((route) => !reachable.has(route))
         return missing.length

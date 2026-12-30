@@ -343,3 +343,31 @@ it('grades reachable routes independent of prose, route order and intermediate s
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+it('requires new routes in the selected project even when the answer claims success (#466)', () => {
+  const root = mkdtempSync(join(tmpdir(), 'eris-new-routes-'))
+  const check = EvalCheckSchema.parse({ type: 'route_reachability', path: './app/routes.json',
+    start: '/', destinations: ['/search', '/confirm'], requireNew: true })
+  const before = JSON.stringify({ '/': [] })
+  const alternate = JSON.stringify({ '/': ['/menu'], '/menu': ['/search', '/confirm'],
+    '/search': [], '/confirm': ['/'] })
+  const grade = (baseline: string) => evaluateChecks(root, [check], {
+    answer: 'DONE: added search and confirmation.', files: {}, snapshot: {},
+    beforeWorkspace: { 'app/routes.json': baseline }
+  })[0]!
+  try {
+    mkdirSync(join(root, 'app'))
+    const file = join(root, 'app/routes.json')
+    writeFileSync(join(root, 'routes.json'), alternate)
+    writeFileSync(file, before)
+    expect(grade(before).ok).toBe(false)
+    writeFileSync(file, JSON.stringify({ '/': ['/search'], '/search': [], '/confirm': [] }))
+    expect(grade(before).detail).toContain('/confirm')
+    writeFileSync(file, alternate)
+    expect(grade(alternate).detail).toContain('Already reachable')
+    expect(grade('invalid').ok).toBe(false)
+    expect(grade(before).ok).toBe(true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
