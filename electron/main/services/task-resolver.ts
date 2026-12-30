@@ -1,4 +1,4 @@
-import { intakeHistory } from './history-selection'
+import { projectHistory } from './history-selection'
 import { INTENT_GUIDE, INTENT_RULES } from '../../../src/shared/intent-guide'
 import { z } from 'zod'
 import type { AppSettings, ChatIntent } from '../../../src/shared/settings-schema'
@@ -59,8 +59,8 @@ export interface ResolveTaskInput {
   settings: AppSettings
   model: string
   mode: 'ask' | 'agent'
-  history?: Array<{ role: string; content: string }>
-  reference?: { status: 'bound' | 'ambiguous' | 'unavailable'; paths: string[] }
+  history?: Array<{ id?: string; role: string; content: string }>
+  reference?: { sources?: string[]; status: 'bound' | 'ambiguous' | 'unavailable'; paths: string[] }
   signal?: AbortSignal
   getSecret: (key: string) => string | null
   timeoutMs?: number
@@ -192,9 +192,13 @@ function unresolvedLocalizedEdit(text: string): boolean {
   if (/[?？]$/.test(request)) return false
   if (/^(?:请|請)?(?:在|修改|创建|建立|添加).*(?:此|这个|這個|当前|當前)(?:项目|專案)/u.test(request) ||
       /^(?:この|現在の)プロジェクト.*(?:作成|修正|追加|変更)して(?:ください)?[。！!]?$/u.test(request)) return true
+  // A concrete file operand or workspace destination makes an unfamiliar
+  // imperative ambiguous, even when it does not use an English edit verb.
+  if (/^(?:please\s+)?(?:wire up|hook up|put together|fold|swap out|port|migrate|replace|refactor|integrate|incorpora|agrega|ajoute|adaptez|integre|füge|baue|integra|implemente|umieść|dodaj|utwórz|ekle|oluştur)\s/iu.test(request) &&
+      /(?:[\w-]+\.(?:tsx?|jsx?|py|html|css|php|rs|go|java|vue|json)\b|\b(?:workspace|repo|project|proyecto|projet|projekt|projeto|progetto|projekcie|projeye)\b)/iu.test(request)) return true
   const imperative = /^(?:aggiungi|crea|correggi|wijzig|maak|voeg|создай|измени|добавь|modifica|corrige|añade|crée|créez|modifiez|corrigez|ajoutez|erstelle|erstellen sie|ändere|ändern sie|korrigiere|crie|altere|corrija|adicione)\s/iu
   const project = /(?:in questo progetto|in dit project|en (?:este|el) proyecto|dans (?:ce|le) projet|in (?:diesem|dem) projekt|(?:neste|no) projeto)\b/iu
-  return imperative.test(request) && (project.test(request) || /в (?:этом |текущем )?проекте(?:\s|[.!]|$)/iu.test(request) || asksForCodeDestination(request))
+  return imperative.test(request) && (/[\w-]+\.(?:tsx?|jsx?|py|html|css|php|rs|go|java|vue|json)\b/iu.test(request) || project.test(request) || /в (?:этом |текущем )?проекте(?:\s|[.!]|$)/iu.test(request) || asksForCodeDestination(request))
 }
 
 /** The resolved intent with its source, rule, failure reason and timing. */
@@ -288,7 +292,13 @@ export async function resolveTaskDecision(input: ResolveTaskInput): Promise<Inte
             {
               role: 'user',
               content: JSON.stringify({
-                history: input.omitModelHistory ? undefined : input.history && intakeHistory(input.history),
+                history: input.omitModelHistory ? undefined : input.history && projectHistory(
+                  input.history.flatMap(({ id, role, content }) => role === 'user' || role === 'assistant'
+                    ? [{ id, role: role as 'user' | 'assistant', content }] : []),
+                  Math.min(6, input.history.length) * 1200,
+                  { request: input.text, permissions: input.mode, sources: input.reference?.sources ?? [],
+                    files: input.reference?.paths ?? [], obligations: [] }, 'intake'
+                ).recent.map(({ role, content }) => ({ role, content })),
                 request: input.text
               })
             }
@@ -331,6 +341,12 @@ export async function resolveTaskDecision(input: ResolveTaskInput): Promise<Inte
           const text = requestTextForIntent(input.text)
           // A classifier may choose the workflow, but cannot change the requested
           // deliverable or invent a workspace destination from its confidence score.
+          // A high score cannot supply a missing imperative or convert a question into a write.
+          if (input.fallback === 'answer' && (proposed === 'edit' || proposed === 'run') &&
+              !needsClarification && !asksForDirectEdit(text) && !asksForEditClause(text) &&
+              !asksToImplementChanges(text) && !asksToCodeWorkspace(text) && !asksForVerification(text))
+            return done({ intent: 'answer', source: 'semantic', rule: 'semantic-deliverable-guard',
+              confidence, downgrade: { from: proposed, to: 'answer', rule: 'question-needs-explicit-edit' } })
           const chatExample = asksForCodeExample(text) && !asksForCodeDestination(text)
           const genericAdvice =
             asksAboutApproach(text) &&

@@ -1,3 +1,4 @@
+import type { TaskContract } from '../../../src/shared/task-contract'
 import type { ChatPromptInput } from '../../../src/shared/settings-schema'
 import { modelHistoryContent } from '../../../src/shared/posted-answer'
 
@@ -83,4 +84,56 @@ export function intakeHistory(history: Array<{ role: string; content: string }>)
     role === 'user' || role === 'assistant' ? [{ role: role as 'user' | 'assistant', content }] : []
   ).slice(-MIN_RECENT_MESSAGES)
   return compactHistory(turns, turns.length * 1200).recent
+}
+
+type Selection = {
+  request: string
+  permissions: TaskContract['authority'] | ChatPromptInput['mode']
+  sources: string[]
+  files: string[]
+  obligations: string[]
+  unresolved?: string
+}
+
+export function taskSelection(task: TaskContract): Selection {
+  return {
+    request: task.originalText, permissions: task.authority,
+    sources: task.referenceBinding?.status === 'bound'
+      ? task.referenceBinding.sources.map(source => source.messageId) : [],
+    files: [...new Set([...(task.requested?.targetFiles ?? []),
+      ...task.recommendations.flatMap(item => item.targets ?? [])])],
+    obligations: task.interpretation?.obligations.map(item => item.text) ?? [],
+    unresolved: task.requested?.targetQuestion?.text ?? task.referenceBinding?.reason
+  }
+}
+
+/** Required fields travel in the task/user blocks. Only evidence consumes history space. */
+export function projectHistory(history: ChatPromptInput['history'], maxChars: number,
+  required: Selection, stage: 'intake' | 'execution') {
+  const pinned = new Set(required.sources)
+  const omissions: Array<{ id: string; reason: 'unrelated' | 'budget' | 'shortened' | 'bound-record' }> = []
+  const focused = pinned.size > 0 || required.files.length > 0
+  const candidates = history.filter((message, index) => {
+    if (!focused || history.length <= MIN_RECENT_MESSAGES || (message.id && pinned.has(message.id))) return true
+    if (index >= history.length - 2 || required.files.some(file => message.content.includes(file))) return true
+    if (message.id) omissions.push({ id: message.id, reason: 'unrelated' })
+    return false
+  })
+  // A bound proposal outranks intervening discussion. Restore chronological order for delivery.
+  const priority = candidates.filter(m => m.id && pinned.has(m.id))
+  const ordered = priority.length ? [...candidates.filter(m => !m.id || !pinned.has(m.id)), ...priority] : candidates
+  const projection = compactHistory(ordered, maxChars)
+  const order = new Map(history.map((m, i) => [m.id, i]))
+  if (priority.length) projection.recent.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+  const admitted = new Set(projection.recent.map(m => m.id))
+  const covered = new Set(projection.coveredSourceIds)
+  for (const { id } of candidates) if (id && !covered.has(id))
+    omissions.push({ id, reason: admitted.has(id) ? 'shortened' : 'budget' })
+  for (const id of pinned) if (!order.has(id)) omissions.push({ id, reason: 'bound-record' })
+  return { ...projection, omitted: projection.omitted + history.length - candidates.length,
+    plan: { version: 1 as const, stage, required, omissions } }
+}
+
+export function executionHistory(history: ChatPromptInput['history'], maxChars: number, task?: TaskContract) {
+  return task ? projectHistory(history, maxChars, taskSelection(task), 'execution') : compactHistory(history, maxChars)
 }

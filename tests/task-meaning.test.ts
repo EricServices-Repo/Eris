@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { readFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 const model = vi.hoisted(() => ({ response: '', stall: false, requests: [] as Array<Record<string, unknown>> }))
@@ -85,6 +85,12 @@ describe('task meaning resolution', () => {
     expect(model.requests).toHaveLength(0)
   })
   const localizedRequests = [
+    ['Wire up login in this project', 'edit'],
+    ['Fold the retry logic into client.ts', 'edit'],
+    ['Dodaj stronę w tym projekcie', 'edit'],
+    ['Ajoute la validation dans client.ts', 'edit'],
+    ['How could I wire up login?', 'answer'],
+    ['¿Cómo cambio client.ts?', 'answer'],
     ['Crea una página en este proyecto', 'edit'],
     ['Créez une page dans ce projet', 'edit'],
     ['Erstelle eine Seite in diesem Projekt', 'edit'],
@@ -103,6 +109,45 @@ describe('task meaning resolution', () => {
     ['Come aggiungere una pagina in questo progetto?', 'answer']
   ] as const
 
+  it('blocks a high confidence edit for a localized question', async () => {
+    model.response = JSON.stringify({ intent: 'edit', confidence: 1 })
+    expect(await resolveTaskDecision({ ...options(), fallback: 'answer', text: '¿Cómo cambio client.ts?' }))
+      .toMatchObject({ intent: 'answer', rule: 'semantic-deliverable-guard' })
+  })
+  it('measures operation and write errors against independent labels', async () => {
+    const capture = process.env.ERIS_RESOLVER_CAPTURE
+    const replay = process.env.ERIS_RESOLVER_REPLAY
+    const responses: string[] = replay ? JSON.parse(readFileSync(replay, 'utf8')) : []
+    if (replay) expect(responses).toHaveLength(localizedRequests.length)
+    const prompts: unknown[] = []
+    for (const profile of ['cold', 'unavailable', 'warm'] as const) {
+      if (profile === 'warm' && !capture && !replay) continue
+      let abstained = 0, falseEdit = 0, missedEdit = 0, correct = 0
+      for (const [index, [text, expected]] of localizedRequests.entries()) {
+        model.response = responses[index] ?? ''
+        model.requests.length = 0
+        const result = await resolveTaskDecision({ ...options(), text, fallback: 'answer',
+          skipInference: profile === 'cold' ? 'cold-native-routing-skipped'
+            : profile === 'unavailable' ? 'helper-calls-disabled' : undefined })
+        if (profile === 'warm') {
+          const request = model.requests[0]
+          prompts.push(request ? { messages: request.messages, jsonSchema: request.builtinJsonSchema,
+            maxTokens: request.maxOutputTokens } : null)
+        }
+        const abstain = result.rule === 'unresolved-localized-workspace-request'
+        if (abstain) abstained++
+        else if (result.intent === expected) correct++
+        else if (expected === 'edit') missedEdit++
+        else if (result.intent === 'edit') falseEdit++
+      }
+      const edits = localizedRequests.filter(([, label]) => label === 'edit').length
+      console.info('Routing corpus', profile, { count: localizedRequests.length, edits, correct, abstained, falseEdit, missedEdit })
+      expect(falseEdit).toBe(0)
+      if (profile !== 'warm') expect(abstained).toBe(edits)
+    }
+    if (capture) writeFileSync('node_modules/eris-resolver-input.json', JSON.stringify(prompts))
+  })
+
   for (const resolver of ['unavailable', 'malformed', 'accepted'] as const) {
     it.each(localizedRequests)(`resolves or abstains for %s with a ${resolver} resolver`, async (text, operation) => {
       model.response = resolver === 'accepted' ? JSON.stringify({ intent: operation, confidence: 0.99 }) : 'invalid'
@@ -111,7 +156,7 @@ describe('task meaning resolution', () => {
       const abstains = operation === 'edit' && resolver !== 'accepted'
       expect(result.intent).toBe(abstains ? 'answer' : operation)
       expect(result.rule === 'unresolved-localized-workspace-request').toBe(abstains)
-      expect(model.requests).toHaveLength(resolver === 'unavailable' ? 0 : 1)
+      expect(model.requests).toHaveLength(resolver === 'unavailable' || text.startsWith('How could I') ? 0 : 1)
     })
   }
 

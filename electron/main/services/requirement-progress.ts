@@ -2,6 +2,19 @@ import { relative, resolve } from 'path'
 import { isPathInside } from './workspace-fs'
 import type { TaskContract, RequirementProgress } from '../../../src/shared/task-contract'
 
+/** Stable across a partial turn even when the next assignment is a strict subset. */
+export function fileObligations(text: string, requested: NonNullable<TaskContract['requested']>) {
+  const source = requested.resumeSource
+  const clauses = (source?.text ?? text).split(/[;\n]/).map(line => line.trim())
+  const targets = source?.paths ?? requested.targetFiles
+  return requested.targetFiles.map(path => ({
+    id: 'file-' + (targets.indexOf(path) + 1), kind: 'implementation' as const,
+    text: clauses.find(line => line.includes(path) && targets.filter(name => line.includes(name)).length === 1)
+      ?? 'Change ' + path,
+    component: path
+  }))
+}
+
 /** Shared by progress reporting and the durable terminal receipt. */
 export function observedRequirements(task: TaskContract, changedFiles: string[]): RequirementProgress[] {
   const { workspaceRoot, projectRoot } = task.scope
@@ -13,15 +26,10 @@ export function observedRequirements(task: TaskContract, changedFiles: string[])
     const full = resolve(prefix && path.startsWith(prefix + '/') ? workspaceRoot : projectRoot, path)
     return isPathInside(projectRoot, full) && recorded.has(full)
   }
-  const source = task.requested.resumeSource
-  const clauses = (source?.text ?? task.originalText).split(/[;\n]/).map(line => line.trim())
-  const targets = source?.paths ?? task.requested.targetFiles
   const items = task.recommendations.length
     ? task.recommendations.map((item) => ({ id: item.id, text: item.text, paths: item.targets ?? [], artifactOnly: false }))
-    : (task.requested.targetFiles ?? []).map((path) => ({
-        id: 'file-' + (targets.indexOf(path) + 1),
-        text: clauses.find(line => line.includes(path) && targets.filter(name => line.includes(name)).length === 1)
-          ?? 'Change ' + path, paths: [path], artifactOnly: true
+    : fileObligations(task.originalText, task.requested).map(item => ({
+        ...item, paths: [item.component], artifactOnly: true
       }))
   return items.map((item) => {
     const evidencePaths = item.paths.filter(known)

@@ -82,10 +82,10 @@ export function planInitialChatTurn(input: ChatTurnInput): Promise<TurnPlan> {
       selectedModel: input.model || input.settings.models.defaultModel,
       mode: input.mode === 'ask' ? 'ask' : 'agent',
       manualAgentId: input.manualAgentId ?? null,
-      respectProfile: Boolean(input.action),
+      respectProfile: Boolean(input.manualAgentId),
       previousAgentId: input.previousAgentId ?? null,
       skipModelRouter: true,
-      forceRoute: input.forceRoute,
+      forceRoute: input.action === 'answer' ? 'answer' : input.forceRoute,
       preserveModelSelection: input.preserveModelSelection,
       previousMessages: previousMessages(input.history)
     },
@@ -173,7 +173,9 @@ export async function resolveChatTurnContract(
     : !selectedHelper
       ? 'cold-native-routing-skipped'
       : undefined
-  const resolution: IntentResolution = !input.forceRoute && asksToResumeFileRequirements(input.text)
+  const resolution: IntentResolution = input.action === 'answer'
+    ? { intent: 'answer', initialIntent: plan.intent, source: 'forced', rule: 'force-route:answer', durationMs: 0 }
+    : !input.forceRoute && asksToResumeFileRequirements(input.text)
     ? { intent: 'edit', initialIntent: plan.intent, source: 'forced', rule: 'resume-file-requirements', durationMs: 0 }
     : input.forceRoute || pageBound
     ? {
@@ -198,6 +200,7 @@ export async function resolveChatTurnContract(
         skipInference,
         reference: references && {
           status: references.binding.status,
+          sources: references.binding.sources.map(source => source.messageId),
           paths: references.recommendations.flatMap(item => item.targets ?? [])
         }
       })
@@ -216,12 +219,12 @@ export async function resolveChatTurnContract(
         selectedModel: deferred && references?.binding.remotePolicy === 'local-only'
           ? 'auto-local' : input.model || input.settings.models.defaultModel,
         manualAgentId: input.manualAgentId ?? null,
-      respectProfile: Boolean(input.action),
+        respectProfile: Boolean(input.manualAgentId),
         resolvedIntent: semanticIntent,
         fileNames: input.fileNames,
         previousAgentId: input.previousAgentId ?? null,
         skipModelRouter: true,
-        forceRoute: input.forceRoute,
+        forceRoute: input.action === 'answer' ? 'answer' : input.forceRoute,
         preserveModelSelection: input.preserveModelSelection,
         previousMessages: previousMessages(input.history)
       },
@@ -283,6 +286,7 @@ export function buildChatTurnMessages(
       threadId: threadId ?? prompt.threadId
     },
     {
+      task: plan.task,
       genericScope: plan.task?.scope.applicability === 'generic',
       allocation,
       // A no-tool answer cannot look the changes up, so give it the record (#504).

@@ -1,3 +1,4 @@
+import { reduceEffects } from '../electron/main/services/agent/effect-reducer'
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -333,4 +334,17 @@ it('resumes the missing feature by stable ID with host evidence for the other tw
   const resumed = createTaskContract({ ...input, priorTask, text: 'Finish remaining features' })
   expect(resumed.requested?.targetFiles).toEqual(['confirm.ts'])
   expect(resumed.interpretation?.obligations).toContainEqual(expect.objectContaining({ id: missing.id, text: 'create confirm.ts for receipts' }))
+})
+
+it('invalidates verification after another model changes the tree', () => {
+  const change = { type: 'diff', diff: { checkpointId: 'c', opIndex: 0,
+    path: 'feature.ts', before: null, after: 'v1', op: 'write' } } as const
+  const initial = reduceEffects({ verifiedAfterLastEdit: false, observedCheck: false,
+    mixedEditOwners: false, verificationState: 'not-run' }, change, 'first')
+  const verified = reduceEffects(initial, { type: 'tool', tool: {
+    id: 'check', name: 'verify', status: 'ok', detail: 'passed' } }, 'first')
+  const next = reduceEffects(verified, change, 'second')
+  expect(verified.verificationState).toBe('passed')
+  expect(next).toMatchObject({ verificationState: 'not-run', mixedEditOwners: true,
+    verifiedAfterLastEdit: false, editOwner: 'first' })
 })

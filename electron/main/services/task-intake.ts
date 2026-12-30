@@ -1,3 +1,4 @@
+import { fileObligations } from './requirement-progress'
 import { checkedMutationPath, fileIdentity } from './file-mutations'
 import { bindContextOrigin } from './context-origin'
 import { handoffConstraintProblem } from '../../../src/shared/agent-orchestration'
@@ -610,11 +611,12 @@ export function compileTaskContract(snapshot: ReturnType<typeof captureTaskInput
     revision: 1,
     route: input.plan.routeTrace
   })
+  if (reading.artifact === 'patch' && !recommendations.length && requested.targetFiles.length) {
+    const files = fileObligations(input.text, requested)
+    if (reading.obligations.length + files.length < 100) reading.obligations.push(...files)
+  }
   if (resumeFiles && remainingFiles.length && prior && reading.artifact === 'patch') {
-    const remaining = prior.result?.requirements?.filter(item =>
-      item.remainingPaths.some(path => remainingFiles.includes(path))) ?? []
-    reading.obligations = [...reading.obligations,
-      ...remaining.map(({ id, text }) => ({ id, text, kind: 'implementation' as const })), {
+    reading.obligations = [...reading.obligations, {
       id: 'resume-file-requirements', kind: 'implementation',
       text: `Apply the earlier request only to the remaining target files. Earlier request: ${requested.resumeSource?.text ?? prior.originalText.slice(0, 1200)}`
     }]
@@ -880,7 +882,12 @@ export function childTaskContract(
   constraints: readonly string[] = []
 ): TaskContract {
   const suppliedSource = providedReviewOperands(goal).length > 0
-  const authority = compileAuthority(plan, [goal, ...constraints].join('\n'), suppliedSource, undefined, parent.authority)
+  const files = plan.intent === 'edit' ? resolveFileRequest(goal) : undefined
+  const unresolved = Boolean(files && files.state !== 'resolved')
+  const request = interpretRequest({ text: goal, intent: plan.intent, canEdit: !effectConstraints(goal).edit,
+    revision: parent.revision, route: plan.routeTrace })
+  const authority = compileAuthority(plan, [goal, ...constraints].join('\n'),
+    suppliedSource || unresolved, undefined, parent.authority)
   const edit = authority.edit
   const deliverable = feasibleDeliverable(
     plan.intent === 'edit'
@@ -916,15 +923,15 @@ export function childTaskContract(
     throw new Error('The inherited project scope escapes its workspace.')
   return {
     ...parent,
+    referenceBinding: undefined,
     // A child owns its assignment; never inherit the parent's requested artifacts.
     requested: {
       ...(!providedReviewOperands(goal).length && asksForWorkspaceInspection(requestTextForIntent(goal)) ? { evidence: 'source-read' as const } : {}),
       intent: plan.intent,
-      artifact: interpretRequest({ text: goal, intent: plan.intent, canEdit: true,
-        revision: parent.revision, route: plan.routeTrace }).artifact,
-      destination: plan.intent === 'edit' ? 'workspace' : 'chat',
-      targetFiles: plan.intent === 'edit' ? resolveFileRequest(goal)?.paths ?? [] : [],
-      state: 'resolved'
+      artifact: request.artifact,
+      destination: request.destination,
+      targetFiles: files?.paths ?? [],
+      state: unresolved ? 'needs-reference' : 'resolved'
     },
     contextOrigin: parent.contextOrigin
       ? bindContextOrigin(parent.contextOrigin, { root, projectRoot, taskId })

@@ -110,6 +110,19 @@ async function main() {
     runs.push({ temperature, physicalLoads: Number(first.physicalLoad) + Number(second.physicalLoad),
       preparationRequests: 2, first, second, review, edit, passed, elapsedMs: Math.round(performance.now() - start) })
   }
+  // Replay the actual task-resolver prompts after warming the same review/edit worker.
+  if (process.env.ERIS_RESOLVER_CAPTURE) {
+    const prompts = JSON.parse(require('node:fs').readFileSync('node_modules/eris-resolver-input.json', 'utf8'))
+    const outputs = []
+    for (const prompt of prompts) {
+      const result = prompt && await wait('done', {
+        type: 'chat', id: 'resolve-' + outputs.length, temperature: 0,
+        messages: prompt.messages, jsonSchema: prompt.jsonSchema, maxTokens: prompt.maxTokens
+      })
+      outputs.push(result?.text ?? '')
+    }
+    writeFileSync('node_modules/eris-resolver-output.json', JSON.stringify(outputs))
+  }
   const report = {
     stage: 'Live built local worker, fixed model. Excludes Auto routing, tools, IPC renderer and provider endpoints.',
     ...identity, model: basename(modelPath), runs
