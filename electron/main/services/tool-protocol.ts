@@ -1,5 +1,5 @@
 import type { AppSettings } from '../../../src/shared/settings-schema'
-import { isNativeGgufRef } from './builtin-model'
+import { isNativeGgufRef } from './local-runtime'
 import { resolveConnectionForModel } from './model-catalog'
 
 export type ToolCallProtocol = 'native-tools' | 'text-tools'

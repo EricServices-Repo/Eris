@@ -5,7 +5,7 @@ import { z } from 'zod'
 import pack from '../../checks/quality/scenarios.json'
 import { runScenarios } from '../../checks/quality/scenarios.mjs'
 import { productionScenarioAdapter } from './scenario-adapter'
-import { disposeRuntime } from '../main/services/builtin-model'
+import { disposeRuntime } from '../main/services/local-runtime'
 import { disposeWorkspaceWorkers } from '../main/services/workspace-worker-client'
 const Input = z
   .object({

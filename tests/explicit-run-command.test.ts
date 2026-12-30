@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('../electron/main/services/builtin-model', () => ({
-  isBuiltinRef: (m: string) => m.startsWith('builtin:'),
+vi.mock('../electron/main/services/local-runtime', () => ({
   isExactBuiltinReady: () => false,
   resolveExactBuiltinRef: () => null
 }))

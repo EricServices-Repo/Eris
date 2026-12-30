@@ -16,9 +16,8 @@ vi.mock('../electron/main/services/local-model', () => ({
   getLocalStatuses: () => state.locals,
   isLocalRef: (m: string) => m.startsWith('local:')
 }))
-vi.mock('../electron/main/services/builtin-model', () => ({
+vi.mock('../electron/main/services/local-runtime', () => ({
   isExactBuiltinReady: (m: string) => state.ready.has(m),
-  isBuiltinRef: (m: string) => m.startsWith('builtin:'),
   isNativeGgufRef: (m: string) => /^(local:|builtin:)/.test(m),
   resolveReadyBuiltinRef: (m: string) => m
 }))

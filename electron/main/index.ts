@@ -43,7 +43,7 @@ import { disposeLanguageServers } from './services/language-servers'
 import { stopAllBackgroundJobs } from './services/background-agents'
 import { stopAllDevServers } from './services/dev-servers'
 import { cancelEvalRun } from './services/eval-runner'
-import { disposeRuntime } from './services/builtin-model'
+import { disposeRuntime } from './services/local-runtime'
 import { disposeWorkspaceWorkers } from './services/workspace-worker-client'
 import { configureLogger, logInfo, logWarn } from './services/logger'
 import { startHostMemorySampling } from './services/host-memory'
@@ -219,7 +219,7 @@ app.whenReady().then(async () => {
 
   // Idle-warm default local GGUF after UI is up (first chat shouldn't cold-load).
   setTimeout(() => {
-    void import('./services/builtin-model')
+    void import('./services/local-runtime')
       .then(({ warmLocalInference }) => warmLocalInference(getResolvedSettings(null)))
       .catch(() => undefined)
   }, 2_500)

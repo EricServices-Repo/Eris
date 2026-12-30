@@ -30,10 +30,10 @@ vi.mock('../electron/main/services/local-model', async (original) => ({
   ...(await original<typeof import('../electron/main/services/local-model')>()),
   resolveExactLocalRef: (model: string) => model
 }))
-vi.mock('../electron/main/services/builtin-model', async (original) => ({
-  ...(await original<typeof import('../electron/main/services/builtin-model')>()),
+vi.mock('../electron/main/services/local-runtime', async (original) => ({
+  ...(await original<typeof import('../electron/main/services/local-runtime')>()),
   resolveExactBuiltinRef: (model: string) => model,
-  streamBuiltinChat: async function* (request: (typeof h.provider)[number]) {
+  streamLocalChat: async function* (request: (typeof h.provider)[number]) {
     h.provider.push(request)
     yield 'ok'
   }

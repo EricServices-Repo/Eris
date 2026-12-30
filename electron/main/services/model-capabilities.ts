@@ -1,7 +1,9 @@
+import { isLegacyModelRef } from '../../../src/shared/legacy-model-ref'
+import { findLegacyEntry } from './legacy-model-metadata'
 import { usesModelMaximum } from '../../../src/shared/model-capability-profile'
 import { boundedContextWindow, modelInputBudget } from '../../../src/shared/model-context'
 import type { AppSettings } from '../../../src/shared/settings-schema'
-import { contextPlan, findBuiltinEntry, isBuiltinRef, isNativeGgufRef } from './builtin-model'
+import { contextPlan, isNativeGgufRef } from './local-runtime'
 import { lastGpuAccelStatus } from './gpu-accel'
 import { findLocalEntry, isLocalRef, localEntryAsBuiltin } from './local-model'
 import { loadedModelFacts } from './model-runtime'
@@ -35,7 +37,7 @@ export interface ModelCapabilities {
   tokenCounting: 'native-tokenizer' | 'character-estimate'
 }
 export function nativeEntry(model: string) {
-  if (isBuiltinRef(model)) return findBuiltinEntry(model)
+  if (isLegacyModelRef(model)) return findLegacyEntry(model)
   if (!isLocalRef(model)) return null
   const local = findLocalEntry(model)
   return local && localEntryAsBuiltin(local)
@@ -58,7 +60,7 @@ function contextCapacity(settings: AppSettings, model: string, requestedContext:
   const served = serverWindow(settings, model, requestedContext)
   if (served) return served
   return {
-    contextCeiling: isBuiltinRef(model)
+    contextCeiling: isLegacyModelRef(model)
       ? contextLimits({ settingsContext: requestedContext }).max
       : boundedContextWindow(requestedContext),
     contextSource: 'configured-ceiling' as const

@@ -20,13 +20,13 @@ vi.mock('../electron/main/services/openai-compatible', () => ({
     yield provider.replies.shift() ?? ''
   }
 }))
-vi.mock('../electron/main/services/builtin-model', async () => {
-  const actual = await vi.importActual<typeof import('../electron/main/services/builtin-model')>(
-    '../electron/main/services/builtin-model'
+vi.mock('../electron/main/services/local-runtime', async () => {
+  const actual = await vi.importActual<typeof import('../electron/main/services/local-runtime')>(
+    '../electron/main/services/local-runtime'
   )
   return {
     ...actual,
-    streamBuiltinChat: async function* (options: { modelRef: string }) {
+    streamLocalChat: async function* (options: { modelRef: string }) {
       provider.calls.push({ model: options.modelRef, kind: 'builtin' })
       yield ''
     }

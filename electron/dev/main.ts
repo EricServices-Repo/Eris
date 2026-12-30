@@ -2,7 +2,7 @@ import { summarizeDevLatency } from '../../src/shared/eris-dev'
 import { DevMemoryReplay, finishMemoryTrace } from './memory-replay'
 import { DevMemoryModeSchema } from '../../src/shared/dev-memory-replay'
 import { qualityStdio } from './quality-stdio'
-import { disposeRuntime } from '../main/services/builtin-model'
+import { disposeRuntime } from '../main/services/local-runtime'
 import {
   QualityInputSchema,
   runProductionQuality,

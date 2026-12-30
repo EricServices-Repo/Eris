@@ -202,7 +202,7 @@ import {
   stripToolBlocks,
   thinkingBeforeTools
 } from './tool-parsing'
-import { isNativeGgufRef, releaseLocalChatSession } from '../builtin-model'
+import { isNativeGgufRef, releaseLocalChatSession } from '../local-runtime'
 import { logInfo, logWarn } from '../logger'
 import type { AgentChatMessage, AgentMode, AgentRunnerEvent, ToolCall } from './types'
 import { listingAnswer } from './listing-answer'

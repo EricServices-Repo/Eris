@@ -70,11 +70,11 @@ vi.mock('../electron/main/services/local-model', async (original) => ({
   ...(await original<typeof import('../electron/main/services/local-model')>()),
   resolveExactLocalRef: (model: string) => model
 }))
-vi.mock('../electron/main/services/builtin-model', async (original) => ({
-  ...(await original<typeof import('../electron/main/services/builtin-model')>()),
+vi.mock('../electron/main/services/local-runtime', async (original) => ({
+  ...(await original<typeof import('../electron/main/services/local-runtime')>()),
   releaseLocalChatSession: (key: string) => h.released.push(key),
   resolveExactBuiltinRef: (ref: string) => ref,
-  streamBuiltinChat: async function* (request: {
+  streamLocalChat: async function* (request: {
     modelRef: string
     messages: Array<{ role: string; content: string }>
     prepareMessages?: () => Promise<Array<{ role: string; content: string }>>

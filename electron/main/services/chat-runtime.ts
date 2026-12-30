@@ -18,8 +18,8 @@ import type { AppSettings, ReasoningLevel } from '../../../src/shared/settings-s
 import {
   isNativeGgufRef,
   releaseLocalChatSession,
-  streamBuiltinChat
-} from './builtin-model'
+  streamLocalChat
+} from './local-runtime'
 import { reportContextDispatch, reportContextUsage } from './context-dispatch'
 import { isLocalRef, resolveExactLocalRef } from './local-model'
 import {
@@ -435,7 +435,7 @@ export async function* streamProviderChat(
       }
       destination = 'local'
       phase('loading', 'Waiting for local resources and model readiness')
-      for await (const chunk of streamBuiltinChat({
+      for await (const chunk of streamLocalChat({
         onLoaded: () => dispatched('Local model ready; request dispatched'),
         onReasoning,
         reasoning: reasoningLevelFor(options, model),

@@ -1,6 +1,6 @@
 import type { AppSettings, TurnPlan } from '../../../../src/shared/settings-schema'
 import { chooseExecutionModel } from '../auto-model-policy'
-import { isNativeGgufRef } from '../builtin-model'
+import { isNativeGgufRef } from '../local-runtime'
 import { activeDiagnosticsScope, assertProviderCallAllowed } from '../model-transport'
 import { prepareModelWindows } from '../ollama-runtime'
 import { resolveModelCapabilities } from '../model-capabilities'

@@ -10,7 +10,7 @@ import { connectionsWithDiscoveredModels, getModelsStatus } from '../services/mo
 import {
   disposeRuntime,
   warmLocalInference
-} from '../services/builtin-model'
+} from '../services/local-runtime'
 import {
   applyLlamaGpuPreference,
   getGpuAccelStatus,

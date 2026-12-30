@@ -50,7 +50,7 @@ Native GGUF inference uses the same utility-process implementation as Eris, incl
 
 Live model discovery reads Eris's saved model-connection configuration. Main resolves the chosen credential through the credential abstraction; stored secrets are never returned through IPC or included in manifests. Temporary custom endpoint credentials are session-scoped and must be reconnected after restart. Capture-only settings remove connections and carry a simulated marker; losing the scripted scope must fail instead of reaching a provider or loading a model.
 
-Sources: [dev model selection](../electron/dev/models.ts), [native runtime](../electron/main/services/builtin-model.ts), [credentials](../electron/main/services/credential-store.ts).
+Sources: [dev model selection](../electron/dev/models.ts), [native runtime](../electron/main/services/local-runtime.ts), [credentials](../electron/main/services/credential-store.ts).
 
 ## Persistence and exports
 

@@ -35,12 +35,12 @@ vi.mock('../electron/main/services/task-ledger', async (original) => ({
     h.events.push({ type, data })
 }))
 // A scripted native loader: the plan is 8,192 and the load lands wherever the test says.
-vi.mock('../electron/main/services/builtin-model', async (original) => {
-  const actual = await original<typeof import('../electron/main/services/builtin-model')>()
+vi.mock('../electron/main/services/local-runtime', async (original) => {
+  const actual = await original<typeof import('../electron/main/services/local-runtime')>()
   const { recordLoadedModel } = await import('../electron/main/services/model-runtime')
   return {
     ...actual,
-    streamBuiltinChat: async function* (request: {
+    streamLocalChat: async function* (request: {
       modelRef: string
       contextWindow?: number
       onLoaded?: () => void

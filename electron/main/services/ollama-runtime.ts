@@ -193,7 +193,7 @@ export async function prepareModelWindows(
     [...new Set(models)].map(async (model) => {
       signal?.throwIfAborted()
       if (model.startsWith('local:')) {
-        const { prepareNativeModelWindow } = await import('./builtin-model')
+        const { prepareNativeModelWindow } = await import('./local-runtime')
         await prepareNativeModelWindow(model, signal)
         return
       }

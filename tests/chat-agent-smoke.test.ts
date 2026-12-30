@@ -83,14 +83,11 @@ vi.mock('../electron/main/services/chat-runtime', () => ({
 }))
 
 // The transport is scripted: model readiness must not depend on local downloads.
-vi.mock('../electron/main/services/builtin-model', async () => {
-  const actual = await vi.importActual<typeof import('../electron/main/services/builtin-model')>(
-    '../electron/main/services/builtin-model'
-  )
+vi.mock('../electron/main/services/legacy-model-metadata', async (original) => {
+  const actual = await original<typeof import('../electron/main/services/legacy-model-metadata')>()
   return {
-    ...actual,
-    findBuiltinEntry: (ref: string) => {
-      const entry = actual.findBuiltinEntry(ref)
+    findLegacyEntry: (ref: string) => {
+      const entry = actual.findLegacyEntry(ref)
       return entry && harness.allocatedContext
         ? {
             ...entry,
@@ -101,6 +98,14 @@ vi.mock('../electron/main/services/builtin-model', async () => {
           }
         : entry
     },
+  }
+})
+vi.mock('../electron/main/services/local-runtime', async () => {
+  const actual = await vi.importActual<typeof import('../electron/main/services/local-runtime')>(
+    '../electron/main/services/local-runtime'
+  )
+  return {
+    ...actual,
     warmLocalInference: async (
       ...[, ref, signal, foreground]: Parameters<typeof actual.warmLocalInference>
     ) => {
