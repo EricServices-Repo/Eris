@@ -1,3 +1,4 @@
+import { displayModelRef } from '@/shared/legacy-model-ref'
 import { canRestoreChatJob } from '@/shared/chat-jobs'
 import { CONNECT_MODEL_MESSAGE } from '@/shared/model-setup'
 import { taskActionSummary } from '@/shared/task-contract'
@@ -22,7 +23,8 @@ import type {
   ModelInfo,
   SkillRecord
 } from '@/shared/settings-schema'
-import { capReasoning, finalizePostedAnswer, upsertTerminalReply } from '@/shared/posted-answer'
+import { reduceRequestStream, requestStream } from '@/shared/request-stream'
+import { finalizePostedAnswer, upsertTerminalReply } from '@/shared/posted-answer'
 import type { OpenTab } from '@/features/editor/EditorArea'
 import type {
   ActiveSkillRef,
@@ -171,10 +173,7 @@ export function useChatSession({
   const requestThreadIdRef = useRef<string | null>(null)
   const recentRequestsRef = useRef(new Map<string, { threadId: string; workspacePath: string | null }>())
   const requestWorkspacePathRef = useRef<string | null>(null)
-  const thinkingAcc = useRef('')
-  /** The model's reasoning (#573); display-only, never part of the answer. */
-  const reasoningAcc = useRef('')
-  const answerAcc = useRef('')
+  const stream = useRef(requestStream(null))
   const imageAssetsRef = useRef<GeneratedImageAsset[]>([])
   const directImageRequestRef = useRef<string | null>(null)
   const routeMetaRef = useRef<{ agentId?: string; agentName?: string; model?: string; modelDetails?: string }>({})
@@ -189,7 +188,7 @@ export function useChatSession({
   const changedFiles = useRef(new Set<string>())
 
   const selectedLocalModelReady =
-    (selectedModel.startsWith('local:') || selectedModel.startsWith('builtin:')) &&
+    selectedModel.startsWith('local:') &&
     models.some((model) => model.name === selectedModel && model.ready === true)
 
   // A renderer reload should reconnect to the active main-process job instead of
@@ -200,9 +199,12 @@ export function useChatSession({
     if (requestThreadIdRef.current !== selectedThread || requestWorkspacePathRef.current !== workspacePath) {
       requestIdRef.current = null
       lastRequestIdRef.current = null
-      answerAcc.current = ''
-      thinkingAcc.current = ''
-      reasoningAcc.current = ''
+      stream.current = requestStream(null)
+      setPendingQuestion(null)
+      setPendingApprovals((current) => current.filter((approval) => approval.kind === 'mcp'))
+      setToolActivity([])
+      setPendingDiffs([])
+      setActiveCheckpointId(null)
       setAnswerBuffer('')
       setThinkingBuffer('')
       setReasoningBuffer('')
@@ -264,9 +266,7 @@ export function useChatSession({
         requestThreadIdRef.current = job.threadId
         if (job.threadId) recentRequestsRef.current.set(job.id, { threadId: job.threadId, workspacePath: job.workspacePath })
         requestWorkspacePathRef.current = job.workspacePath
-        answerAcc.current = job.answer
-        thinkingAcc.current = ''
-        reasoningAcc.current = ''
+        stream.current = requestStream(job.id, job.answer, job.streamSequence)
         const restoredTools = new Map<string, ToolActivityItem>()
         const restoredDiffs = new Map<string, PendingDiff>()
         let restoredCheckpoint: string | null = null
@@ -333,9 +333,9 @@ export function useChatSession({
         if (cancelled || requestIdRef.current !== job.id) return
         setPendingDiffs([...restoredDiffs.values()])
         setActiveCheckpointId(restoredCheckpoint)
-        setAnswerBuffer(answerAcc.current)
-        setThinkingBuffer(thinkingAcc.current)
-        setReasoningBuffer(reasoningAcc.current)
+        setAnswerBuffer(stream.current.answer)
+        setThinkingBuffer(stream.current.thinking)
+        setReasoningBuffer(stream.current.reasoning)
         setAgentStatus(
           job.timeline ? taskPhaseLabels[job.timeline.current.phase] : job.statusText || 'Working…'
         )
@@ -374,9 +374,9 @@ export function useChatSession({
       paintRaf.current = 0
       chatStream.set((previous) => ({
         ...previous,
-        thinkingBuffer: thinkingAcc.current,
-        reasoningBuffer: reasoningAcc.current,
-        answerBuffer: answerAcc.current
+        thinkingBuffer: stream.current.thinking,
+        reasoningBuffer: stream.current.reasoning,
+        answerBuffer: stream.current.answer
       }))
     })
   }, [])
@@ -431,9 +431,6 @@ export function useChatSession({
       setQueuePaused(null)
       lastTerminalWasErrorRef.current = false
       changedFiles.current.clear()
-      thinkingAcc.current = ''
-      reasoningAcc.current = ''
-      answerAcc.current = ''
       imageAssetsRef.current = []
       setThinkingBuffer('')
       setReasoningBuffer('')
@@ -456,6 +453,7 @@ export function useChatSession({
       currentStatusRef.current = ''
       lastToolRef.current = ''
       requestIdRef.current = requestId
+      stream.current = requestStream(requestId)
       requestThreadIdRef.current = null
       requestWorkspacePathRef.current = workspacePath
       lastRequestIdRef.current = requestId
@@ -620,9 +618,6 @@ export function useChatSession({
           })
           .catch((error) => setChatError(`Could not save your message: ${String(error)}`))
 
-        thinkingAcc.current = ''
-        reasoningAcc.current = ''
-        answerAcc.current = ''
         setThinkingBuffer('')
         setReasoningBuffer('')
         setAnswerBuffer('')
@@ -854,21 +849,17 @@ export function useChatSession({
               : 'Generating image…')
       )
     })
-    const offThinking = window.ide.onChatThinking(({ requestId, chunk }) => {
-      if (requestId !== requestIdRef.current) return
-      thinkingAcc.current += chunk
-      schedulePaint()
-    })
-    const offReasoning = window.ide.onChatReasoning(({ requestId, chunk }) => {
-      if (requestId !== requestIdRef.current) return
-      reasoningAcc.current = capReasoning(reasoningAcc.current + chunk)
-      schedulePaint()
-    })
-    const offAnswer = window.ide.onChatAnswer(({ requestId, chunk, replace }) => {
-      if (requestId !== requestIdRef.current) return
-      answerAcc.current = replace ? chunk : answerAcc.current + chunk
-      schedulePaint()
-    })
+    const receive = (type: 'thinking' | 'reasoning' | 'answer') =>
+      (event: { requestId: string; chunk: string; replace?: boolean; streamSequence?: number }) => {
+        if (event.requestId !== requestIdRef.current) return
+        const next = reduceRequestStream(stream.current, { ...event, type })
+        if (next === stream.current) return
+        stream.current = next
+        schedulePaint()
+      }
+    const offThinking = window.ide.onChatThinking(receive('thinking'))
+    const offReasoning = window.ide.onChatReasoning(receive('reasoning'))
+    const offAnswer = window.ide.onChatAnswer(receive('answer'))
     const offRouted = window.ide.onChatRouted(
       ({
         requestId,
@@ -898,8 +889,8 @@ export function useChatSession({
         else if (reason) setRouteLabel(reason)
         else if (agentName) {
           const tools =
-            toolsModel && toolsModel !== model ? ` → ${toolsModel.replace(/^builtin:/, '')}` : ''
-          setRouteLabel(`${agentName} · ${model.replace(/^builtin:/, '')}${tools}`)
+            toolsModel && toolsModel !== model ? ` → ${displayModelRef(toolsModel)}` : ''
+          setRouteLabel(`${agentName} · ${displayModelRef(model)}${tools}`)
         }
       }
     )
@@ -1091,6 +1082,8 @@ export function useChatSession({
     const offApproval = window.ide.onChatApprovalRequest(
       ({ requestId, approvalId, kind, command, toolName, canAlwaysAllow }) => {
         if (requestId !== requestIdRef.current && kind !== 'mcp') {
+          // The main process holds tickets while their thread is in the background.
+          if (recentRequestsRef.current.has(requestId)) return
           void window.ide.respondCommandApproval(approvalId, 'deny')
           return
         }
@@ -1109,6 +1102,7 @@ export function useChatSession({
     const offQuestion = window.ide.onChatQuestionRequest(
       ({ requestId, questionId, question, choices, timeoutMs }) => {
         if (requestId !== requestIdRef.current) {
+          if (recentRequestsRef.current.has(requestId)) return
           void window.ide.respondUserQuestion(questionId, null)
           return
         }
@@ -1168,13 +1162,13 @@ export function useChatSession({
         cancelAnimationFrame(paintRaf.current)
         paintRaf.current = 0
       }
-      const thinkingRaw = thinkingAcc.current
+      const thinkingRaw = stream.current.thinking
       const { content, thinking, reasoning } = finalizePostedAnswer(
-        answerAcc.current,
+        stream.current.answer,
         thinkingRaw,
         Boolean(aborted),
         imageAssetsRef.current.length > 0,
-        reasoningAcc.current
+        stream.current.reasoning
       )
       const threadId = requestThreadIdRef.current
       const meta = routeMetaRef.current
@@ -1183,9 +1177,7 @@ export function useChatSession({
       setPendingQuestion(null)
       requestIdRef.current = null
       if (aborted) userStoppedRef.current = true
-      thinkingAcc.current = ''
-      reasoningAcc.current = ''
-      answerAcc.current = ''
+      stream.current = reduceRequestStream(stream.current, { type: 'terminal', requestId })
       const savedDelegations = delegationsRef.current
       delegationsRef.current = []
       setDelegations([])
@@ -1227,9 +1219,9 @@ export function useChatSession({
       if (paintRaf.current) { cancelAnimationFrame(paintRaf.current); paintRaf.current = 0 }
       const threadId = requestThreadIdRef.current
       const meta = routeMetaRef.current
-      const partial = reply ?? (answerAcc.current.trim() || imageAssetsRef.current.length ? {
+      const partial = reply ?? (stream.current.answer.trim() || imageAssetsRef.current.length ? {
         id: `${requestId}:assistant`, role: 'assistant' as const,
-        content: `${answerAcc.current}${answerAcc.current ? '\n\n' : ''}Partial response: the request failed before completion.`,
+        content: `${stream.current.answer}${stream.current.answer ? '\n\n' : ''}Partial response: the request failed before completion.`,
         createdAt: Date.now(), model: meta.model, agentId: meta.agentId, agentName: meta.agentName,
         assets: imageAssetsRef.current.length ? [...imageAssetsRef.current] : undefined
       } : undefined)
@@ -1243,9 +1235,7 @@ export function useChatSession({
         }
         setThreads(previous => previous.map(thread => thread.id === threadId ? upsertTerminalReply(thread, partial) : thread))
       }
-      thinkingAcc.current = ''
-      reasoningAcc.current = ''
-      answerAcc.current = ''
+      stream.current = reduceRequestStream(stream.current, { type: 'terminal', requestId })
       setStreaming(false)
       setThinkingBuffer('')
       setReasoningBuffer('')

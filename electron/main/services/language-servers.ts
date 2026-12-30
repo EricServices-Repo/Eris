@@ -49,7 +49,7 @@ export function configureLanguageServers(settings: AppSettings, root: string | n
   const next = settings.intelligence.languageServers.filter((s) => s.enabled && s.command)
   workspaceRoot = nextRoot
   servers = next
-  configureTsLspRoot(nextRoot)
+  void configureTsLspRoot(nextRoot)
   const keep = new Set(nextRoot ? next.map((spec) => keyFor(nextRoot, spec)) : [])
   for (const key of extras.keys()) if (!keep.has(key)) void disposeExtra(key)
 }
@@ -240,8 +240,9 @@ async function disposeExtra(key: string): Promise<void> {
 
 export async function disposeLanguageServers(): Promise<void> {
   workspaceRoot = null
-  configureTsLspRoot(null)
+  const closing = configureTsLspRoot(null)
   await Promise.all([...extras.keys()].map((id) => disposeExtra(id)))
+  await closing
   await disposeTsLsp()
   openDocs.clear()
 }

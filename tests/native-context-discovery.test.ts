@@ -18,11 +18,8 @@ import {
   discoverNativeContextWindow,
   nativeContextWindow
 } from '../electron/main/services/native-context'
-import {
-  contextPlan,
-  findBuiltinEntry,
-  localModelPath
-} from '../electron/main/services/builtin-model'
+import { contextPlan } from '../electron/main/services/builtin-model'
+import { findLocalEntry, localModelFilePath, localEntryAsBuiltin } from '../electron/main/services/local-model'
 import { prepareModelWindows } from '../electron/main/services/ollama-runtime'
 import { getDefaults } from '../electron/main/services/settings'
 import type { BuiltinModelManifestEntry } from '../src/shared/settings-schema'
@@ -72,8 +69,9 @@ describe('native GGUF context discovery', () => {
 })
 
 it('prepares GGUF capacity before the initial turn budget without loading weights', async () => {
-  const entry = findBuiltinEntry('builtin:composer-lite')!
-  const path = localModelPath(entry)
+  const local = findLocalEntry('local:qwen25-coder-1-5b')!
+  const entry = localEntryAsBuiltin(local)
+  const path = localModelFilePath(local)
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, 'metadata-only-fixture')
   h.metadata = { general: { architecture: 'qwen35' }, qwen35: { context_length: 262144 } }

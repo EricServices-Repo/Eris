@@ -236,26 +236,36 @@ export function SettingsModal({
     })
   }, [searchQuery])
 
+  const completions = useMemo(() => {
+    const labels: Record<string, string> = {}
+    for (const model of status?.local ?? []) {
+      if (model.ready) labels[model.ref] = model.displayName || model.name
+    }
+    const selected = resolved?.editor.completionModel
+    if (selected && !labels[selected]) labels[selected] = selected + ' (unavailable)'
+    return labels
+  }, [status, resolved])
+
   const fieldHits = useMemo(() => {
     if (!searchQuery || !resolved) return []
-    return settingFields(agentIds).filter(
+    return settingFields(agentIds, completions).filter(
       (r) =>
         r.label.toLowerCase().includes(searchQuery) || r.hint.toLowerCase().includes(searchQuery)
     )
-  }, [searchQuery, resolved, agentIds])
+  }, [searchQuery, resolved, agentIds, completions])
 
   const rows = useMemo(() => {
     if (!resolved || !SETTINGS_ROWS_CATEGORIES.has(category)) return []
     if (searchQuery) {
-      return settingFields(agentIds).filter(
+      return settingFields(agentIds, completions).filter(
         (r) =>
           r.cat === category &&
           (r.label.toLowerCase().includes(searchQuery) ||
             r.hint.toLowerCase().includes(searchQuery))
       )
     }
-    return settingFields(agentIds).filter((r) => r.cat === category)
-  }, [resolved, category, searchQuery, agentIds])
+    return settingFields(agentIds, completions).filter((r) => r.cat === category)
+  }, [resolved, category, searchQuery, agentIds, completions])
 
   const showScope = SETTINGS_SCOPE_CATEGORIES.has(category)
   const rowsTitle =

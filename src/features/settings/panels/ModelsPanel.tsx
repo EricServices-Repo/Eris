@@ -1,3 +1,4 @@
+import { isLegacyModelRef } from '@/shared/legacy-model-ref'
 import { ImageGenerationSettings } from '../ImageGenerationSettings'
 import { useEffect, useMemo, useState } from 'react'
 import type {
@@ -36,7 +37,7 @@ function DefaultModelCard({
     for (const c of status?.connections ?? []) {
       if (!c.reachable || c.type === 'builtin') continue
       for (const name of c.models || []) {
-        if (name.startsWith('builtin:') || name.startsWith('local:')) continue
+        if (isLegacyModelRef(name) || name.startsWith('local:')) continue
         const ref = connectionModelRef(c, name)
         if (!opts.some((option) => option.value === ref)) opts.push({ value: ref, label: `${name} · ${c.name}` })
       }

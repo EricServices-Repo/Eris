@@ -239,8 +239,6 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   isQuitting = true
   foregroundTasks.close()
-  appState.chatAbort?.abort()
-  appState.chatAbort = null
   cancelEvalRun()
   stopLocalImageProcesses()
   void stopAllBackgroundJobs()

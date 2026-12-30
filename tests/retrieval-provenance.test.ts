@@ -191,3 +191,23 @@ describe('versioned index and retrieval calibration', () => {
     }
   })
 })
+
+it('refreshes line ranges, changed text and ignore decisions even on a ranking cache hit', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'eris-retrieval-ranges-'))
+  try {
+    const path = join(root, 'searchable.ts')
+    writeFileSync(path, 'export const searchable = "original"')
+    const query = () => retrieveContextAsync(root, 'searchable', 1)
+    expect((await query()).detail).toContain('original')
+    writeFileSync(path, '\n'.repeat(10) + 'export const searchable = "replacement"')
+    const updated = await query()
+    expect(updated.ranges).toEqual([{ path: 'searchable.ts', startLine: 9, endLine: 11 }])
+    expect(updated.detail).toContain('replacement')
+    expect(updated.detail).not.toContain('original')
+    writeFileSync(join(root, '.erisignore'), 'searchable.ts')
+    expect((await query()).paths).toEqual([])
+  } finally {
+    invalidateWorkspaceSearchCache(root)
+    rmSync(root, { recursive: true, force: true })
+  }
+})

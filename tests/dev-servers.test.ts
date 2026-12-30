@@ -15,6 +15,7 @@ import {
   loopbackPortOpen,
   startDevServer,
   stopAllDevServers,
+  stopTaskServers,
   stopDevServer
 } from '../electron/main/services/dev-servers'
 import { setWorkspaceTrusted } from '../electron/main/services/workspace-trust'
@@ -133,6 +134,22 @@ describe('app servers on 127.0.0.1', () => {
     expect(listDevServers(root).find((s) => s.id === server.id)?.status).toBe('stopped')
     expect(await loopbackPortOpen(server.port!)).toBe(false)
   }, 40_000)
+
+  it('isolates identical server commands and cleans up only their owning task', async () => {
+    setWorkspaceTrusted(root, true)
+    const start = (startedBy: string) => startDevServer({
+      workspacePath: root, command: '"'+process.execPath+'" server.js', startedBy
+    })
+    const a = (await start('first')).server!
+    const b = (await start('second')).server!
+    expect(findDevServer(root, b.id, 'first')).toBeNull()
+    expect(await loopbackPortOpen(a.port!)).toBe(true)
+    await stopTaskServers('first')
+    expect(await loopbackPortOpen(a.port!)).toBe(false)
+    expect(await loopbackPortOpen(b.port!)).toBe(true)
+    await stopTaskServers('second')
+    expect(await loopbackPortOpen(b.port!)).toBe(false)
+  }, 40000)
 
   it('reports a server that exits before opening a port', async () => {
     setWorkspaceTrusted(root, true)

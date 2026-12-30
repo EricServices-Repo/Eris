@@ -13,7 +13,7 @@ import type {
   ModelInfo,
   ModelsStatus
 } from '../../../src/shared/settings-schema'
-import { getBuiltinStatuses, isBuiltinRef, resolveReadyBuiltinRef } from './builtin-model'
+import { isBuiltinRef } from './builtin-model'
 import { getLocalStatuses, isLocalRef } from './local-model'
 import { listOpenAIModels } from './openai-compatible'
 import { getGpuAccelStatus } from './gpu-accel'
@@ -33,36 +33,16 @@ export type ModelsStatusOptions = {
   resetContextFit?: string
 }
 
-function catalogModels(
-  builtin: ReturnType<typeof getBuiltinStatuses>,
-  local: ReturnType<typeof getLocalStatuses>
-): ModelInfo[] {
-  return [
-    ...builtin.map((b) => ({
-      name: b.ref,
-      size: b.downloadedBytes || b.approxBytes,
-      source: 'builtin' as const,
-      ready: b.ready
-    })),
-    ...local.map((m) => ({
-      name: m.ref,
-      size: m.downloadedBytes || m.approxBytes,
-      source: 'local' as const,
-      ready: m.ready
-    }))
-  ]
-}
-
 /** Fast path: disk catalog + persisted connection lists (no network). */
 function lightConnectionSnapshot(
   configured: readonly ModelConnection[],
-  builtinReady: boolean
+  localReady: boolean
 ): { connections: ModelsStatus['connections']; models: ModelInfo[] } {
   const connections: ModelsStatus['connections'] = []
   const models: ModelInfo[] = []
   for (const conn of configured) {
     if (conn.type === 'builtin') {
-      connections.push({ ...conn, reachable: builtinReady })
+      connections.push({ ...conn, reachable: localReady })
       continue
     }
     if (!conn.enabled) {
@@ -98,9 +78,13 @@ export async function getModelsStatus(
   }
   const preferEgpu = settings.models.preferEgpu !== false
 
-  const builtin = getBuiltinStatuses()
   const local = getLocalStatuses()
-  const models = catalogModels([], local)
+  const models: ModelInfo[] = local.map((m) => ({
+    name: m.ref,
+    size: m.downloadedBytes || m.approxBytes,
+    source: 'local',
+    ready: m.ready
+  }))
   const gpu = includeGpu ? await getGpuAccelStatus(preferEgpu) : undefined
 
   let connections: ModelsStatus['connections'] = []
@@ -108,7 +92,7 @@ export async function getModelsStatus(
   if (!probeConnections && !options.probeCloud) {
     const snap = lightConnectionSnapshot(
       settings.models.connections,
-      builtin.some((b) => b.ready)
+      local.some((m) => m.ready)
     )
     connections = snap.connections
     models.push(...snap.models)
@@ -116,7 +100,7 @@ export async function getModelsStatus(
     const externalProbes = settings.models.connections.map(async (conn) => {
       if (conn.type === 'builtin') {
         return {
-          connection: { ...conn, reachable: builtin.some((b) => b.ready) },
+          connection: { ...conn, reachable: local.some((m) => m.ready) },
           models: [] as ModelInfo[]
         }
       }
@@ -186,7 +170,7 @@ export async function getModelsStatus(
       anyLocalReady || anyConnectionReady
         ? undefined
         : CONNECT_MODEL_MESSAGE,
-    builtin,
+    builtin: [],
     local,
     models,
     connections: connections.map((connection) => {
@@ -202,22 +186,18 @@ export function resolveConnectionForModel(
   model: string,
   hintConnectionId?: string | null
 ): ModelConnection | null {
-  if (isBuiltinRef(model) || isLocalRef(model)) {
-    const ready = isBuiltinRef(model) ? resolveReadyBuiltinRef(model) : model
-    return (
-      settings.models.connections.find((c) => c.type === 'builtin') ?? {
-        id: 'builtin',
-        name: isLocalRef(model) ? 'Local GGUF' : 'Built-in Composer',
-        type: 'builtin',
-        provider: isLocalRef(model) ? 'local' : 'builtin',
-        enabled: true,
-        baseUrl: '',
-        apiKeyRef: '',
-        models: ready
-          ? [ready, 'builtin:composer-lite', 'builtin:composer']
-          : ['builtin:composer-lite', 'builtin:composer']
-      }
-    )
+  if (isBuiltinRef(model)) return null
+  if (isLocalRef(model)) {
+    return {
+      id: 'builtin',
+      name: 'Local GGUF',
+      type: 'builtin',
+      provider: 'local',
+      enabled: true,
+      baseUrl: '',
+      apiKeyRef: '',
+      models: [model]
+    }
   }
   const external = settings.models.connections.filter(
     (c) => c.enabled && c.type === 'openai-compatible'

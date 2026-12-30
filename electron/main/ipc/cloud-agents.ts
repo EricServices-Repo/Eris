@@ -98,7 +98,6 @@ export function registerCloudAgentsIpc(): void {
       payload.githubToken ||
       (settings.github.tokenRef ? getSecret(settings.github.tokenRef) : null)
 
-    // Cloud worker always runs Composer Full (7B). Desktop stays on Composer Lite.
     const job = await enqueueCloudJob({
       goal: payload.goal,
       agentId: payload.agentId,

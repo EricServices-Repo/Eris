@@ -1,3 +1,4 @@
+import { isLegacyModelRef } from '@/shared/legacy-model-ref'
 import { ChatLiveActivity } from './ChatLiveActivity'
 import { MAX_QUEUED_MESSAGES } from '@/shared/chat-queue'
 import { imagePromptFromCommand } from '@/shared/image-generation'
@@ -810,15 +811,13 @@ export function ChatPanel({
     byName.set('auto-any', { name: 'auto-any', ready: true })
     if (selectedModel === 'auto') byName.set('auto', { name: 'auto', ready: true })
     for (const model of ready) byName.set(model.name, model)
-    if (selectedModel && !isAutomaticModelSelection(selectedModel) && !selectedModel.startsWith('builtin:') && !isErisCloudModelRef(selectedModel) && !byName.has(selectedModel)) {
+    if (selectedModel && !isAutomaticModelSelection(selectedModel) && !isLegacyModelRef(selectedModel) && !byName.has(selectedModel)) {
       byName.set(selectedModel, {
         name: selectedModel,
         ready: false,
         source: selectedModel.startsWith('local:')
           ? 'local'
-          : selectedModel.startsWith('builtin:')
-            ? 'builtin'
-            : 'connection'
+          : 'connection'
       })
     }
     return [...byName.values()]
@@ -862,10 +861,30 @@ export function ChatPanel({
     if (selectValue && selectValue !== selectedModel) onModelChange(selectValue)
   }, [selectValue, selectedModel, onModelChange])
 
+  const [launching, setLaunching] = useState(false)
+  const [launchError, setLaunchError] = useState('')
+  const launchIsolated = async () => {
+    if (!draft.trim() || launching || !workspacePath || chatMode !== 'agent' ||
+      attachments.length || activeSkills.length) return
+    setLaunching(true)
+    setLaunchError('')
+    try {
+      await window.ide.enqueueBackgroundJob({
+        goal: draft.trim(), model: selectValue, mode: 'agent', source: 'chat',
+        sourceThreadId: activeThread?.id ?? null
+      })
+      setDraft((current) => current === draft ? '' : current)
+      onOpenAgents?.()
+    } catch (error) {
+      setLaunchError(error instanceof Error ? error.message : 'Could not start an isolated task')
+    } finally {
+      setLaunching(false)
+    }
+  }
   const queueSaving = useRef(false)
   const submit = async () => {
     const text = draft.trim()
-    if (!canCompose) return
+    if (!canCompose || launching) return
     if (slashQuery !== null && slashItems.length > 0) return
     const payload = text || 'Please follow the attached skills and files.'
     const skillIds = activeSkills.map((s) => s.id)
@@ -1454,6 +1473,26 @@ export function ChatPanel({
                   ))}
                 </div>
               )}
+              <div className="composer-policy" title={modelDataHint(modelOptions.find(m => m.name === selectValue)!)}>
+                <span>{chatMode === 'ask' ? 'Ask · Read only' : 'Agent · May edit files'}</span>
+                <span>{selectValue === 'auto-local' || selectValue.startsWith('local:')
+                  ? 'This computer only'
+                  : selectValue === 'auto-any' || selectValue === 'auto'
+                    ? 'May use connected providers'
+                    : isErisCloudModelRef(selectValue) ? 'Eris Cloud' : 'Connected provider'}</span>
+              </div>
+              {workspacePath && chatMode === 'agent' && draft.trim() && (
+                <div className="composer-policy">
+                  <button type="button" disabled={launching || !!attachments.length || !!activeSkills.length}
+                    onClick={() => void launchIsolated()}>
+                    {launching ? 'Starting…' : 'Run in worktree'}
+                  </button>
+                  <span>{attachments.length || activeSkills.length
+                    ? 'Remove attachments and skills to run separately.'
+                    : 'Uses this draft and committed files. Review changes in Agents.'}</span>
+                </div>
+              )}
+              {launchError && <p role="alert">{launchError}</p>}
               <div className="composer-controls">
                 <div className="composer-attach" ref={attachMenuRef}>
                   <button

@@ -1,3 +1,4 @@
+import { isLegacyModelRef } from '../../../src/shared/legacy-model-ref'
 import { modelDestination } from './model-destination'
 import { helperModel } from './helper-model'
 import { INTENT_GUIDE, INTENT_RULES } from '../../../src/shared/intent-guide'
@@ -403,10 +404,7 @@ export function isAutoModelChoice(selected: string): boolean {
   return !name || isAutomaticModelSelection(name)
 }
 
-/**
- * Auto picks a model for this turn. A heavy edit prefers Composer Full when Cloud
- * is allowed, otherwise Composer Lite, then a ready local or connected model.
- */
+/** Use the same execution policy for automatic picks and turn planning. */
 export async function pickAutoChatModel(
   settings: AppSettings,
   intent: ChatIntent
@@ -420,7 +418,7 @@ async function chooseAutoChatModel(settings: AppSettings, intent: ChatIntent): P
 
 export function resolveExecutionModel(model: string): { model: string; error?: string } {
   const selected = model.trim()
-  if (!selected || selected === 'composer' || selected.startsWith('builtin:'))
+  if (!selected || selected === 'composer' || isLegacyModelRef(selected))
     return { model: '', error: 'Select a downloaded model or connect a provider in Settings → Models.' }
   if (!isLocalRef(selected)) return { model: selected }
   const ready = resolveExactLocalRef(selected)
@@ -596,7 +594,7 @@ export async function planChatTurn(options: {
   const corrections = readRoutingCorrections()
   const pickedModel = options.context.selectedModel.trim()
   const selectedModel =
-    pickedModel || options.settings.models.defaultModel || 'builtin:composer-lite'
+    pickedModel || options.settings.models.defaultModel || 'auto-local'
 
   const heuristic = options.context.resolvedIntent
     ? { intent: options.context.resolvedIntent, rule: 'resolved-intent' }
@@ -951,6 +949,9 @@ export async function planChatTurn(options: {
     classModels = { primary: choice.model || undefined, fast: fast.model || choice.model || undefined }
     if (modelClass === 'fast' && fast.model) {
       chosenModel = fast.model
+      // A second capacity probe can succeed after the primary probe failed.
+      // Keep child roles on this eligible destination instead of rerunning Auto.
+      classModels.primary ||= fast.model
       if (fast.choice) {
         modelChoice = fast.choice
         modelBasis = fast.choice.basis

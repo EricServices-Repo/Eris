@@ -230,6 +230,7 @@ export async function startDevServer(
     const s = entry.server
     if (
       s.workspacePath === workspacePath &&
+      s.startedBy === options.startedBy &&
       s.cwd === cwd &&
       entry.template === rawCommand &&
       !TERMINAL.has(s.status)
@@ -363,7 +364,7 @@ export async function startDevServer(
             ? `GET ${options.readyPath || '/'} → ${probe.status}${probe.title ? ` · <title>${probe.title}</title>` : ''}`
             : `GET ${options.readyPath || '/'} failed: ${probe.error ?? `status ${probe.status}`}`,
           ...notes,
-          'It keeps running after this turn; the user can open or stop it from the chat window.'
+          options.startedBy ? 'This server stops when its task ends.' : 'Open or stop this server from chat.'
         ].join('\n')
       }
     }
@@ -430,6 +431,12 @@ export function removeDevServer(id: string): boolean {
   return true
 }
 
+export async function stopTaskServers(owner: string): Promise<void> {
+  await Promise.all([...entries.values()]
+    .filter(({ child, server }) => child && server.startedBy === owner)
+    .map(({ server }) => stopDevServer(server.id)))
+}
+
 export async function stopAllDevServers(workspacePath?: string | null): Promise<void> {
   const ids = [...entries.values()]
     .filter(
@@ -440,8 +447,8 @@ export async function stopAllDevServers(workspacePath?: string | null): Promise<
 }
 
 /** Resolve an id prefix, or the newest live server, for tools that accept an optional id. */
-export function findDevServer(workspacePath: string, idOrPrefix?: string): DevServer | null {
-  const servers = listDevServers(workspacePath)
+export function findDevServer(workspacePath: string, idOrPrefix?: string, owner?: string): DevServer | null {
+  const servers = listDevServers(workspacePath).filter((s) => !owner || s.startedBy === owner)
   if (idOrPrefix)
     return servers.find((s) => s.id === idOrPrefix || s.id.startsWith(idOrPrefix)) ?? null
   return servers.find((s) => !TERMINAL.has(s.status)) ?? servers[0] ?? null

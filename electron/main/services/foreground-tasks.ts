@@ -1,3 +1,4 @@
+import { isAbsolute, relative, sep } from 'node:path'
 import { runWithChatActivity } from './chat-activity'
 import { chatPublisher, type ChatEventTarget } from './chat-events'
 import type { TaskPhaseEvent } from '../../../src/shared/task-timeline'
@@ -13,13 +14,26 @@ type QueueState = {
   /** The window that submitted the task; receives its queued phase (#520). */
   owner: unknown
 }
+type Lane = { root: string | null; thread: string | null; readOnly: boolean }
+type Entry = {
+  controller: AbortController
+  owner: unknown
+  running: boolean
+  lane: Lane
+  admit: () => void
+}
+function conflicts(a: Lane, b: Lane) {
+  if (a.root === b.root) return a.thread === b.thread || !a.readOnly || !b.readOnly
+  if (!a.root || !b.root || (a.readOnly && b.readOnly)) return false
+  // Canonical checkout paths can overlap when one window opens a repository subfolder.
+  const [parent, child] = a.root.length < b.root.length ? [a.root, b.root] : [b.root, a.root]
+  const path = relative(parent, child)
+  return !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep)
+}
 /** FIFO admission with immediate queued cancellation and task-owned execution cleanup. */
 export class ForegroundTasks {
-  private tasks = new Map<
-    string,
-    { controller: AbortController; owner: unknown; running: boolean }
-  >()
-  private tail: Promise<void> = Promise.resolve()
+  private tasks = new Map<string, Entry>()
+  private cap = 1
   private closing = false
   /** Stopped tasks that overran the grace period and still run in the background. */
   private detached = new Set<string>()
@@ -28,17 +42,25 @@ export class ForegroundTasks {
     private phase?: (id: string, event: TaskPhaseEvent, owner: unknown) => void,
     private options: { stopGraceMs?: number; onDetached?: (id: string) => void } = {}
   ) {}
-  private notify() {
-    const running = [...this.tasks].find(([, t]) => t.running)?.[0] ?? null
+  private schedule() {
+    const running = [...this.tasks].filter(([, task]) => task.running)
+    const waiting: [string, Entry][] = []
     let position = 0
-    for (const [id, t] of this.tasks) {
+    for (const [id, task] of this.tasks) {
+      if (task.running || task.controller.signal.aborted) continue
+      // Preserve FIFO for conflicting lanes so a stream of readers cannot starve a writer.
+      const blocker = [...running, ...waiting].find(([, other]) => conflicts(task.lane, other.lane))
+      const blockedBy = blocker?.[0] ?? (running.length >= this.cap ? running[0]![0] : null)
+      if (!blockedBy) {
+        task.running = true
+        running.push([id, task])
+        task.admit()
+      } else waiting.push([id, task])
       try {
         this.observe?.({
-          id,
-          phase: t.running ? 'admitted' : 'queued',
-          position: t.running ? 0 : ++position,
-          blockedBy: t.running ? null : running,
-          owner: t.owner
+          id, owner: task.owner, blockedBy,
+          phase: task.running ? 'admitted' : 'queued',
+          position: task.running ? 0 : ++position
         })
       } catch {
         /* observers cannot own the queue */
@@ -48,38 +70,27 @@ export class ForegroundTasks {
   async run<T>(
     id: string,
     owner: unknown,
-    work: (controller: AbortController) => Promise<T>
+    work: (controller: AbortController) => Promise<T>,
+    lane?: Lane & { limit: number }
   ): Promise<T> {
     if (this.closing) throw new Error('Eris is closing; task was not started')
-    if (this.tasks.has(id)) throw new Error('Task is already admitted')
+    if (this.tasks.has(id) || this.detached.has(id)) throw new Error('Task is already admitted')
     if (this.tasks.size >= 50) throw new Error('The foreground queue is full')
-    const idle = this.tasks.size === 0
-    const controller = new AbortController(),
-      previous = this.tail
-    let release!: () => void
-    const completion = new Promise<void>((resolve) => {
-      release = resolve
+    const controller = new AbortController()
+    if (lane && Number.isInteger(lane.limit)) this.cap = Math.max(1, Math.min(8, lane.limit))
+    let admit!: () => void
+    const ready = new Promise<void>((resolve) => { admit = resolve })
+    this.tasks.set(id, {
+      controller, owner, running: false, admit,
+      lane: lane ?? { root: null, thread: null, readOnly: false }
     })
-    this.tail = previous.then(() => completion)
-    this.tasks.set(id, { controller, owner, running: false })
-    this.notify()
-    let cancel: () => void = () => {}
+    controller.signal.addEventListener('abort', admit, { once: true })
     try {
-      if (idle) await previous
-      else
-        await Promise.race([
-          previous,
-          new Promise<never>((_, reject) => {
-            cancel = () =>
-              reject(Object.assign(new Error('Queued task cancelled'), { name: 'AbortError' }))
-            controller.signal.addEventListener('abort', cancel, { once: true })
-          })
-        ])
-      controller.signal.removeEventListener('abort', cancel)
+      this.schedule()
+      await ready
+      controller.signal.removeEventListener('abort', admit)
       if (controller.signal.aborted)
         throw Object.assign(new Error('Queued task cancelled'), { name: 'AbortError' })
-      this.tasks.get(id)!.running = true
-      this.notify()
       return await this.runUntilStoppedOrDone(id, controller, () =>
         runWithChatActivity(
           id,
@@ -88,10 +99,9 @@ export class ForegroundTasks {
         )
       )
     } finally {
-      controller.signal.removeEventListener('abort', cancel)
+      controller.signal.removeEventListener('abort', admit)
       this.tasks.delete(id)
-      release()
-      this.notify()
+      this.schedule()
     }
   }
   /**
@@ -180,8 +190,6 @@ export function publishQueueState(state: QueueState): void {
         ? 'Waiting for the previous task to finish'
         : 'Foreground execution admitted'
   }
-  // Every task is reported as queued for a moment before admission, even with an
-  // idle queue; only a task actually waiting behind another one is shown as queued.
   if (state.phase === 'queued' && state.blockedBy !== null && isEventTarget(state.owner))
     // chatPublisher records the job event itself, so the record matches the other branch.
     chatPublisher(state.id, () => state.owner as ChatEventTarget)('chat:phase', {

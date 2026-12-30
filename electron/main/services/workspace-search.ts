@@ -6,7 +6,7 @@ import { buildWorkspaceProcessEnv } from './workspace-env'
 import { cosine, hashEmbed } from './hash-embeddings'
 import { HASH_EMBEDDING_SPACE, sameEmbeddingSpace } from '../../../src/shared/embedding-space'
 import { ensureCodeIndexAsync, loadCodeIndex } from './code-index'
-import { DEFAULT_SKIP_DIRS, shouldSkipDir, shouldSkipWorkspacePath } from './workspace-ignore'
+import { DEFAULT_SKIP_DIRS, invalidateWorkspaceIgnoreCache, shouldSkipDir, shouldSkipWorkspacePath } from './workspace-ignore'
 
 const TEXT_EXT = new Set([
   '.ts',
@@ -284,6 +284,7 @@ export type RetrieveResult = {
   ok: boolean
   detail: string
   paths: string[]
+  ranges?: Array<{ path: string; startLine: number; endLine: number }>
   provenance?: {
     method: 'lexical-path-symbol-hash'
     embeddingSpace: typeof HASH_EMBEDDING_SPACE
@@ -293,7 +294,12 @@ export type RetrieveResult = {
   }
 }
 
-const retrieveCache = new Map<string, { at: number; result: RetrieveResult }>()
+type RankedFile = { path: string; score: number }
+const retrieveCache = new Map<string, {
+  at: number
+  ranked: RankedFile[]
+  provenance: NonNullable<RetrieveResult['provenance']>
+}>()
 const RETRIEVE_CACHE_MS = 60_000
 
 export function invalidateWorkspaceSearchCache(workspacePath: string): void {
@@ -307,7 +313,7 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function retrievalSnippet(content: string, terms: string[]): string {
+function retrievalSnippet(content: string, terms: string[]) {
   const lines = content.slice(0, 100_000).split('\n')
   let bestIndex = -1
   let bestScore = 0
@@ -321,10 +327,40 @@ function retrievalSnippet(content: string, terms: string[]): string {
   }
   const start = bestIndex < 0 ? 0 : Math.max(0, bestIndex - 2)
   const selected = lines.slice(start, start + 7)
-  return selected
+  const snippet = selected
     .map((line, index) => `${start + index + 1}: ${line}`)
     .join('\n')
-    .slice(0, 500)
+    .slice(0, 500).trimEnd()
+  return { snippet, startLine: start + 1, endLine: start + snippet.split('\n').length }
+}
+
+/** Cache rankings only. Permissions, ignore rules and file contents can change between calls. */
+function renderMatches(
+  root: string, ranked: RankedFile[], terms: string[], maxFiles: number,
+  provenance: NonNullable<RetrieveResult['provenance']>
+): RetrieveResult {
+  invalidateWorkspaceIgnoreCache(root)
+  const ranges: NonNullable<RetrieveResult['ranges']> = []
+  const excerpts: string[] = []
+  for (const { path, score } of ranked) {
+    if (ranges.length >= maxFiles) break
+    if (shouldSkipWorkspacePath(root, path)) continue
+    try {
+      const file = resolveInWorkspace(root, path)
+      const stat = lstatSync(file)
+      if (!stat.isFile() || stat.size > 2 * 1024 * 1024) continue
+      const { snippet, startLine, endLine } = retrievalSnippet(readFileSync(file, 'utf8'), terms)
+      ranges.push({ path, startLine, endLine })
+      excerpts.push(`### ${path}:${startLine}-${endLine} (score ${score.toFixed(1)})\n${snippet}`)
+    } catch {
+      // Stale or unreadable index entry.
+    }
+  }
+  const detail = excerpts.join('\n\n') || 'No relevant files found'
+  return {
+    ok: true, ranges, paths: ranges.map((item) => item.path), provenance,
+    detail: `[Retrieval: local lexical/path/symbol + hash128; no learned semantic model; no remote transfer${provenance.fallback ? '; ' + provenance.fallback : ''}]\n${detail}`
+  }
 }
 
 /** Rank workspace files for a natural-language / keyword query (sync). */
@@ -401,7 +437,7 @@ export async function retrieveContextAsync(
   const normalizedQuery = [...terms].sort().join(' ')
   const cacheKey = `${workspacePath}\0${normalizedQuery}\0${maxFiles}`
   const hit = retrieveCache.get(cacheKey)
-  if (hit && Date.now() - hit.at < RETRIEVE_CACHE_MS) return hit.result
+  if (hit && Date.now() - hit.at < RETRIEVE_CACHE_MS) return renderMatches(workspacePath, hit.ranked, terms, maxFiles, hit.provenance)
   if (terms.length === 0) {
     return { ok: true, detail: '(no retrieval terms)', paths: [] }
   }
@@ -511,30 +547,10 @@ export async function retrieveContextAsync(
   const ranked = [...scored.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, Math.max(maxFiles * 3, 24))
-  const top: Array<{ path: string; score: number; snippet: string }> = []
-  for (const [rel, score] of ranked) {
-    if (top.length >= maxFiles) break
-    const abs = join(workspacePath, ...rel.split('/'))
-    let snippet = ''
-    try {
-      snippet = retrievalSnippet(readFileSync(abs, 'utf8'), terms)
-    } catch {
-      continue
-    }
-    top.push({ path: rel, score, snippet })
-  }
-
-  const detail = top
-    .map((t) => `### ${t.path} (score ${t.score.toFixed(1)})\n${t.snippet}`)
-    .join('\n\n')
-  const result: RetrieveResult = {
-    ok: true,
-    detail: `[Retrieval: local lexical/path/symbol + hash128; no learned semantic model; no remote transfer${provenance.fallback ? '; ' + provenance.fallback : ''}]\n${top.length ? detail : 'No relevant files found'}`,
-    paths: top.map((t) => t.path),
-    provenance
-  }
+    .map(([path, score]) => ({ path, score }))
+  const result = renderMatches(workspacePath, ranked, terms, maxFiles, provenance)
   if (index && Date.now() - index.updatedAt < 5 * 60_000) {
-    retrieveCache.set(cacheKey, { at: Date.now(), result })
+    retrieveCache.set(cacheKey, { at: Date.now(), ranked, provenance })
   }
   if (retrieveCache.size > 120) {
     const oldest = [...retrieveCache.entries()].sort((a, b) => a[1].at - b[1].at)[0]

@@ -24,7 +24,7 @@ export const AgentDefinitionSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   description: z.string(),
-  /** Empty = models.defaultModel. Use builtin:composer-lite or builtin:composer. */
+  /** Empty = models.defaultModel. */
   model: z.string(),
   temperature: z.number().min(0).max(2).nullable(),
   enabled: z.boolean(),
@@ -156,7 +156,7 @@ export const SettingsSchema = z.object({
     temperature: z.number().min(0).max(2),
     contextWindow: z.number().int().min(512).max(MAX_CONTEXT_TOKENS),
     connections: z.array(ModelConnectionSchema),
-    /** Prefer an attached eGPU (or discrete GPU) for Local / Composer GGUFs. */
+    /** Prefer an attached eGPU (or discrete GPU) for local GGUFs. */
     preferEgpu: z.boolean().default(true),
     /** After every smaller window fails, may layers run on the CPU instead of refusing? */
     allowCpuSpill: z.boolean().default(true)
@@ -169,6 +169,8 @@ export const SettingsSchema = z.object({
     helperCalls: z.enum(['fast', 'primary', 'off']).default('fast'),
     systemPrompt: z.string(),
     includeOpenFiles: z.boolean(),
+    retainLocalSequence: z.boolean().default(false),
+    maxConcurrentTasks: z.number().int().min(1).max(8).default(3),
     maxHistoryMessages: z.number().int().min(2).max(200),
     /** When true, agent file changes are kept automatically (no review required) */
     autoKeepDiffs: z.boolean(),
@@ -208,6 +210,8 @@ export const SettingsSchema = z.object({
   }),
   intelligence: z.object({
     /** auto = embeddingModel on a connection when set, else local hashed vectors */
+    cpuSemanticSearch: z.boolean().default(false),
+    cacheCodeVectors: z.boolean().default(false),
     embeddingProvider: z.enum(['auto', 'local', 'connection']),
     /** Model name served by a connection, e.g. nomic-embed-text on Ollama */
     embeddingModel: z.string(),
@@ -291,6 +295,9 @@ export const SettingsSchema = z.object({
     theme: z.enum(['vs-dark', 'vs', 'hc-black']),
     /** Debounced as-you-type ghost completions (⌥\\ still forces one). */
     inlineSuggest: z.boolean(),
+    nextEdit: z.enum(['off', 'conservative', 'eager']).optional(),
+    /** Empty follows chat selection. A separate completion target must stay on this device. */
+    completionModel: z.union([z.literal(''), z.string().startsWith('local:').min(7).max(512)]).optional(),
     /** Font family for assistant chat replies (code fences stay monospace). */
     chatFont: z.enum(['sans', 'mono', 'serif']).default('mono')
   }),
@@ -449,7 +456,7 @@ export interface GpuDeviceInfo {
   index: number
 }
 
-/** Selection tier for Local / Composer GGUF inference. */
+/** Selection tier for local GGUF inference. */
 export type GpuAccelTier = 'egpu' | 'gpu' | 'cpu'
 
 /** eGPU / discrete GPU detection for Local model acceleration. */

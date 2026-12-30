@@ -1,4 +1,4 @@
-import { COMPLETION_PREFIX_CHARS, COMPLETION_SUFFIX_CHARS } from '../../../src/shared/inline-completion'
+import { completionModel, completionInsertion, COMPLETION_PREFIX_CHARS, COMPLETION_SUFFIX_CHARS } from '../../../src/shared/inline-completion'
 import type { AppSettings } from '../../../src/shared/settings-schema'
 import { streamModelChat } from './chat-runtime'
 
@@ -8,7 +8,7 @@ function collectText(
   return (async () => {
     let out = ''
     for await (const chunk of gen) out += chunk
-    return out.trim()
+    return out
   })()
 }
 
@@ -24,13 +24,15 @@ export async function completeAtCursor(options: {
 }): Promise<{ ok: boolean; text?: string; error?: string }> {
   const prefix = options.prefix.slice(-COMPLETION_PREFIX_CHARS)
   const suffix = options.suffix.slice(0, COMPLETION_SUFFIX_CHARS)
-  const model = options.settings.models.defaultModel || 'auto'
+  const model = completionModel(options.settings)
   try {
     const text = await collectText(
       streamModelChat({
         settings: options.settings,
         model,
-        temperature: Math.min(0.2, options.settings.models.temperature),
+        temperature: 0,
+        maxOutputTokens: 96,
+        infill: { prefix, suffix },
         getSecret: options.getSecret,
         signal: options.signal,
         messages: [
@@ -60,12 +62,9 @@ export async function completeAtCursor(options: {
         ]
       })
     )
-    const cleaned = text
-      .replace(/^```[\w]*\n?/, '')
-      .replace(/\n?```$/, '')
-      .replace(/^⟨?cursor⟩?/i, '')
-    if (!cleaned) return { ok: false, error: 'Empty completion' }
-    return { ok: true, text: cleaned.slice(0, 2000) }
+    const cleaned = completionInsertion(text, suffix)
+    if (!cleaned.trim()) return { ok: false, error: 'Empty completion' }
+    return { ok: true, text: cleaned }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }
@@ -124,7 +123,7 @@ export async function inlineEdit(options: {
         ]
       })
     )
-    const cleaned = text.replace(/^```[\w]*\n?/, '').replace(/\n?```$/, '')
+    const cleaned = text.trim().replace(/^```[\w]*\n?/, '').replace(/\n?```$/, '')
     if (!cleaned) return { ok: false, error: 'Empty edit result' }
     return { ok: true, text: cleaned }
   } catch (err) {

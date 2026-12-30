@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /** #590: primary and fast model classes for agent roles. */
 const state = vi.hoisted(() => ({
+  unavailable: false,
   locals: [] as Array<Record<string, unknown>>,
   resident: null as { ref: string; contextSize: number } | null
 }))
@@ -12,7 +13,13 @@ vi.mock('../electron/main/services/local-model', () => ({
   resolveExactLocalRef: (m: string) => m
 }))
 vi.mock('../electron/main/services/gpu-accel', () => ({
-  getGpuAccelStatus: async () => ({ vramShareFreeBytes: 32 * 1024 ** 3 })
+  getGpuAccelStatus: async () => {
+    if (state.unavailable) {
+      state.unavailable = false
+      throw new Error('Temporary capacity probe failure')
+    }
+    return { vramShareFreeBytes: 32 * 1024 ** 3 }
+  }
 }))
 vi.mock('../electron/main/services/model-runtime', () => ({ currentLoadedModel: () => state.resident }))
 vi.mock('../electron/main/services/chat-runtime', () => ({
@@ -73,6 +80,7 @@ const turn = (s: ReturnType<typeof settings>, manualAgentId: string, selectedMod
 
 beforeEach(() => {
   state.locals = [local('local:small-coder', 2)]
+  state.unavailable = false
   state.resident = null
 })
 
@@ -129,6 +137,14 @@ describe('Auto-fast', () => {
 })
 
 describe('turn plans', () => {
+  it('keeps both inherited classes local when capacity recovers during fast routing', async () => {
+    state.unavailable = true
+    const plan = await turn(settings(), 'explainer', 'auto-local')
+    expect(plan.error).toBeUndefined()
+    expect(plan.models).toMatchObject({
+      chat: 'local:small-coder', fast: 'local:small-coder', primary: 'local:small-coder'
+    })
+  })
   it('runs Coder on the primary model and Explainer on the fast one under Auto (any)', async () => {
     const s = settings()
     const coder = await turn(s, 'coder')

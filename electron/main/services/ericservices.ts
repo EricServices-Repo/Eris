@@ -308,6 +308,12 @@ export function mergePulledUserSettings(remote: SettingsPatch, local: AppSetting
       })
     }
   }
+  if (patch.intelligence) {
+    patch.intelligence = { ...patch.intelligence }
+    delete patch.intelligence.cacheCodeVectors
+    delete patch.intelligence.cpuSemanticSearch
+    delete patch.intelligence.remoteEmbeddingPolicy
+  }
   // Never let remote wipe local secrets / account / workspace git link
   delete (patch as { ericServices?: unknown }).ericServices
   if (patch.github) {

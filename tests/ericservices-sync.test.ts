@@ -45,6 +45,8 @@ function withExtras(base: AppSettings): AppSettings {
     },
     backgroundAgents: { maxParallel: 3, linkNodeModules: false },
     intelligence: {
+      cpuSemanticSearch: false,
+      cacheCodeVectors: true,
       remoteEmbeddingPolicy: 'workspace-content',
       embeddingProvider: 'connection',
       embeddingModel: 'nomic-embed-text',
@@ -116,6 +118,7 @@ describe('buildSyncableSettings', () => {
 
     expect(sync.intelligence?.embeddingModel).toBe('nomic-embed-text')
     expect(sync.intelligence).not.toHaveProperty('remoteEmbeddingPolicy')
+    expect(sync.intelligence).not.toHaveProperty('cacheCodeVectors')
     expect(sync.intelligence?.languageServers?.[0]?.enabled).toBe(false)
 
     expect(sync.evals).toEqual({ useScoresForRouting: false, minRuns: 5 })
@@ -138,6 +141,13 @@ describe('buildSyncableSettings', () => {
 })
 
 describe('mergePulledUserSettings', () => {
+  it('keeps device-only search and storage permissions out of imported settings', () => {
+    const remote = { intelligence: { cacheCodeVectors: true, cpuSemanticSearch: true, remoteEmbeddingPolicy: 'workspace-content' as const } }
+    const merged = mergePulledUserSettings(remote, getDefaults())
+    expect(merged.intelligence).toEqual({})
+    expect(remote.intelligence.cacheCodeVectors).toBe(true)
+  })
+
   it('rehydrates api keys, MCP env, and empty language-server commands from local', () => {
     const local = withExtras(getDefaults())
     const remote = buildSyncableSettings(local)

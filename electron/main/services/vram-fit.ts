@@ -214,10 +214,24 @@ export function modelLoadOptions(modelPath: string, contextMax: number, relaxed:
   }
 }
 
+/** #231 measured only Windows Vulkan. Keep the native policy on unknown or shared devices. */
+export async function fullOffloadMmap(
+  llama: { gpu: unknown; getVramState(): Promise<{ total: number; unifiedSize: number }> },
+  platform: string = process.platform
+): Promise<false | 'auto'> {
+  if (platform !== 'win32' || llama.gpu !== 'vulkan') return 'auto'
+  try {
+    const { total, unifiedSize } = await llama.getVramState()
+    return total > 0 && unifiedSize === 0 ? false : 'auto'
+  } catch {
+    return 'auto'
+  }
+}
+
 /** Every layer on the GPU, or an error. `fitContext` would drop layers to keep the window. */
-export const fullOffloadOptions = (modelPath: string) => ({
+export const fullOffloadOptions = (modelPath: string, useMmap: false | 'auto' = 'auto') => ({
   modelPath,
-  useMmap: 'auto' as const,
+  useMmap,
   defaultContextFlashAttention: true as const,
   gpuLayers: 'max' as const
 })
@@ -274,6 +288,7 @@ export async function placeModel<M, C>(input: {
   modelPath: string
   plan: { min: number; target: number }
   gpu: boolean
+  offloadMmap?: false | 'auto'
   allowCpuSpill: boolean
 }): Promise<{ model: M; context: C; placement: ModelPlacement }> {
   const { load, createContext, disposeModel, modelPath, plan, gpu, allowCpuSpill } = input
@@ -297,7 +312,7 @@ export async function placeModel<M, C>(input: {
   if (gpu) {
     let model: M | undefined
     try {
-      model = await load(fullOffloadOptions(modelPath))
+      model = await load(fullOffloadOptions(modelPath, input.offloadMmap))
     } catch (error) {
       if (!isMemoryError(error)) throw error
       steps.push({

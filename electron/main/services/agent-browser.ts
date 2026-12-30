@@ -1,0 +1,171 @@
+import { randomUUID } from 'node:crypto'
+import { BrowserWindow, dialog, Menu, session } from 'electron'
+import { previewAllows, previewOrigin, previewVerification } from './agent-browser-policy'
+
+type Args = Record<string, unknown>
+
+// This function is serialized into a separate Chromium world. Do not interpolate model code.
+const interact = String.raw`function interact(action, args) {
+  const state = globalThis;
+  if (action === "browser_snapshot") {
+    const refs = state.refs = new Map();
+    const prefix = crypto.randomUUID().slice(0, 8);
+    const lines = [document.title, document.body.innerText.slice(0, 6000)];
+    for (const element of document.querySelectorAll(
+      'h1,h2,h3,a[href],button,textarea,input,select,[role="button"]'
+    )) {
+      if (!element.getClientRects().length || getComputedStyle(element).visibility !== "visible") continue;
+      const ref = prefix + "-" + refs.size;
+      refs.set(ref, element);
+      const label = element.getAttribute("aria-label") || element.getAttribute("placeholder") || element.innerText || element.getAttribute("name") || element.id;
+      lines.push("[" + ref + "] " + element.tagName + " " + label.slice(0, 120));
+      if (refs.size === 80) break;
+    }
+    return lines.join("\n");
+  }
+  if (action === "browser_verify") return document.body.innerText.slice(0, 20000);
+  if (action === "browser_scroll") {
+    window.scrollBy(0, Math.max(-2000, Math.min(2000, Number(args.delta) || 0)));
+    return "Scrolled";
+  }
+  const el = state.refs?.get(String(args.ref));
+  if (!el?.isConnected || !el.getClientRects().length || el.matches(":disabled,[readonly]"))
+    throw new Error("Stale or unavailable ref. Take another snapshot.");
+  if (el instanceof HTMLInputElement && ["password", "file", "hidden"].includes(el.type))
+    throw new Error("Sensitive fields require user takeover");
+  if (action === "browser_click") el.click();
+  else {
+    const value = String(args.value ?? "").slice(0, 4000);
+    if (action === "browser_select" && el instanceof HTMLSelectElement) {
+      if (!Array.from(el.options).some((item) => item.value === value && !item.disabled))
+        throw new Error("Option unavailable");
+      el.value = value;
+    } else if (action === "browser_type" && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) {
+      el.focus();
+      el.value = value;
+    } else throw new Error("Wrong element type");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  return "Action dispatched. Take another snapshot to verify the result.";
+}
+`
+
+export class AgentBrowser {
+  private window?: BrowserWindow
+  private paused = false
+  private origin = ''
+  private logs: string[] = []
+  private errors: string[] = []
+  private network: string[] = []
+
+  constructor(private hidden = false) {}
+
+  private async open(raw: string, servers: string[], signal?: AbortSignal) {
+    const target = previewOrigin(raw, servers)
+    if (target.approval && target.origin !== this.origin) {
+      const answer = await dialog.showMessageBox({
+        type: 'question', buttons: ['Cancel', 'Allow for this preview'], defaultId: 0, cancelId: 0,
+        message: 'Allow agent browser access to ' + target.origin + '?',
+        detail: 'The agent can interact with this site and send page text to the selected model.'
+      })
+      if (answer.response !== 1) throw new Error('Preview access declined')
+    }
+    signal?.throwIfAborted()
+    this.close()
+    this.logs = []
+    this.errors = []
+    this.network = []
+    this.origin = target.origin
+    const isolated = session.fromPartition('agent-' + randomUUID(), { cache: false })
+    isolated.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+    isolated.setPermissionCheckHandler(() => false)
+    isolated.on('will-download', (event) => event.preventDefault())
+    isolated.webRequest.onBeforeRequest((details, callback) => {
+      callback({ cancel: !previewAllows(details.url, target.origin) })
+    })
+    const record = (line: string) => {
+      this.network.push(line.slice(0, 300))
+      if (this.network.length > 60) this.network.shift()
+    }
+    isolated.webRequest.onCompleted((event) => record(event.method + ' ' + event.statusCode + ' ' + new URL(event.url).pathname))
+    isolated.webRequest.onErrorOccurred((event) => record(event.method + ' ' + event.error))
+    const win = this.window = new BrowserWindow({
+      width: 1024, height: 740, show: !this.hidden, title: 'Eris preview',
+      webPreferences: { session: isolated, sandbox: true, contextIsolation: true,
+        nodeIntegration: false, webSecurity: true, webviewTag: false, disableDialogs: true, devTools: false }
+    })
+    const wc = win.webContents
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+    wc.on('will-attach-webview', (event) => event.preventDefault())
+    wc.on('will-navigate', (event, url) => {
+      if (!previewAllows(url, target.origin)) event.preventDefault()
+    })
+    wc.on('page-title-updated', (event) => event.preventDefault())
+    wc.on('console-message', (event) => {
+      const line = event.level + ' ' + event.message.slice(0, 512)
+      this.logs.push(line)
+      if (this.logs.length > 60) this.logs.shift()
+      if (event.level === 'error' && this.errors.length < 20) this.errors.push(line)
+    })
+    const update = () => {
+      win.setTitle('Eris preview · ' + target.origin + (this.paused ? ' · User control' : ' · Agent control'))
+      win.setMenu(Menu.buildFromTemplate([{
+        label: this.paused ? 'Give back' : 'Take over',
+        click: () => { this.paused = !this.paused; update() }
+      }]))
+    }
+    update()
+    const abort = () => this.close()
+    signal?.addEventListener('abort', abort, { once: true })
+    win.once('closed', () => {
+      signal?.removeEventListener('abort', abort)
+      isolated.webRequest.onBeforeRequest(null)
+      isolated.webRequest.onCompleted(null)
+      isolated.webRequest.onErrorOccurred(null)
+      void isolated.clearStorageData().catch(() => undefined)
+      if (this.window === win) { this.window = undefined; this.origin = ''; this.paused = false }
+    })
+    const timeout = setTimeout(() => { if (!win.isDestroyed()) wc.stop() }, 15000)
+    try {
+      await wc.loadURL(target.url)
+      return 'Preview opened. Use browser_snapshot to inspect it.'
+    } catch (error) {
+      this.close()
+      throw error
+    } finally { clearTimeout(timeout) }
+  }
+
+  isManaged(servers: string[]) {
+    return this.origin.startsWith('http://') && servers.some((url) => {
+      try { return previewOrigin(url, servers).origin === this.origin } catch { return false }
+    })
+  }
+
+  async run(action: string, args: Args, servers: string[], signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted()
+    if (this.paused) throw new Error('User has taken over the preview')
+    if (action === 'browser_open') return this.open(String(args.url), servers, signal)
+    const wc = this.window?.webContents
+    if (!wc || !previewAllows(wc.getURL(), this.origin)) throw new Error('Open a preview first')
+    if (this.origin.startsWith('http://') && !this.isManaged(servers)) {
+      this.close()
+      throw new Error('Preview server is no longer owned by this task')
+    }
+    if (action === 'browser_console') return this.logs.join('\n') || 'No console messages'
+    if (action === 'browser_network') return this.network.join('\n') || 'No network activity'
+    if (action === 'browser_wait') {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(3000, Math.max(0, Number(args.ms) || 0))))
+      signal?.throwIfAborted()
+      return 'Wait finished'
+    }
+    const code = '(' + interact + ')(' + JSON.stringify(action) + ',' + JSON.stringify(args) + ')'
+    const result = await wc.executeJavaScriptInIsolatedWorld(1001, [{ code }])
+    if (typeof result !== 'string') throw new Error('No preview result')
+    return action === 'browser_verify' ? previewVerification(result, String(args.text ?? ''), this.errors) : result
+  }
+
+  close() {
+    if (this.window && !this.window.isDestroyed()) this.window.destroy()
+  }
+}

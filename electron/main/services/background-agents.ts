@@ -95,6 +95,7 @@ function loadPersisted(): void {
     const raw = JSON.parse(readFileSync(storePath(), 'utf8')) as { jobs?: BackgroundJob[] }
     for (const job of raw.jobs ?? []) {
       job.model = migrateRetiredModel(job.model || 'auto')
+      if (job.model === 'auto-local' && job.modelPolicy) job.modelPolicy = 'auto-local'
       if (job.status === 'running' || job.status === 'queued') {
         job.resumable = job.status === 'queued' && !job.parentId && Boolean(job.modelPolicy)
         job.status = 'stopped'
@@ -268,9 +269,19 @@ export async function planAndEnqueueBackgroundJob(
   workspacePath: string,
   request: EnqueueBackgroundJobRequest
 ): Promise<BackgroundJob> {
+  const { model, modelPolicy } = await planBackgroundAdmission(workspacePath, request, getResolvedSettings(workspacePath), currentGetSecret)
+  return enqueueBackgroundJob(workspacePath, { ...request, model }, undefined, modelPolicy)
+}
+
+/** Resolve the execution destination before allocating a worktree or persisting a job. */
+export async function planBackgroundAdmission(
+  workspacePath: string,
+  request: EnqueueBackgroundJobRequest,
+  settings: ReturnType<typeof getResolvedSettings>,
+  getSecret: typeof currentGetSecret
+) {
   const goal = request.goal?.trim()
   if (!goal) throw new Error('Goal is required')
-  const settings = getResolvedSettings(workspacePath)
   const selectedModel = migrateRetiredModel(request.model?.trim() || settings.models.defaultModel || 'auto')
   const handoff = request.handoff ? parseHandoff(request.handoff) : null
   if (handoff && !handoff.ok) throw new Error(handoff.error)
@@ -285,7 +296,7 @@ export async function planAndEnqueueBackgroundJob(
       forceRoute: request.forceRoute,
       skipModelRouter: true
     },
-    getSecret: currentGetSecret
+    getSecret
   })
   if (plan.error) throw new Error(plan.error)
   const model = plan.models.tools || plan.models.chat
@@ -295,10 +306,10 @@ export async function planAndEnqueueBackgroundJob(
     const connection = resolveConnectionForModel(settings, model)
     if (!connection?.baseUrl.trim())
       throw new Error(`No provider connection for ${model}. Connect it in Settings → Models.`)
-    if (connection.apiKeyRef && !currentGetSecret(connection.apiKeyRef)?.trim())
+    if (connection.apiKeyRef && !getSecret(connection.apiKeyRef)?.trim())
       throw new Error(`Add an API key for ${connection.name} in Settings → Models.`)
   }
-  return enqueueBackgroundJob(workspacePath, { ...request, model }, undefined, modelPolicy)
+  return { model, modelPolicy }
 }
 
 export function enqueueBackgroundJob(
@@ -324,6 +335,7 @@ export function enqueueBackgroundJob(
   const handoff = request.handoff ? parseHandoff(request.handoff) : null
   if (handoff && !handoff.ok) throw new Error(handoff.error)
   const model = migrateRetiredModel(request.model?.trim() || 'auto')
+  if (model === 'auto-local') modelPolicy = 'auto-local'
   if (['auto', 'auto-local', 'auto-any'].includes(model))
     throw new Error('A resolved model is required for a background task.')
 

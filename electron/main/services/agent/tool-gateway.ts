@@ -192,6 +192,8 @@ export class TaskToolGateway {
             return `Blocked ${call.name}: ${path} is outside the remaining requested files.`
           if (call.name === 'write_file' && this.partialReads.has(abs))
             return 'The file was only partially inspected. Use search_replace or read the full file before rewriting it.'
+          if (resume && contract?.effect === 'workspace' && existsSync(abs) && !this.readHashes.has(abs))
+            return 'Read the existing file again before continuing this edit.'
           const before = this.readHashes.get(abs)
           if (contract?.effect === 'workspace' && before) {
             if (before === MISSING) {

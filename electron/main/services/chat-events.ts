@@ -1,5 +1,5 @@
 import type { ChatJobSnapshot } from '../../../src/shared/chat-jobs'
-import { finishChatJob, recordChatJobEvent } from './chat-job-controller'
+import { chatStreamSequence, finishChatJob, recordChatJobEvent } from './chat-job-controller'
 import { appendTaskEvent, flushTaskLedger } from './task-ledger'
 export interface ChatEventTarget {
   isDestroyed(): boolean
@@ -13,21 +13,25 @@ export function chatPublisher(requestId: string, target: () => ChatEventTarget) 
     if (!recordChatJobEvent(requestId, channel, data)) return
     if (['chat:task', 'chat:evidence', 'chat:outcome', 'chat:phase'].includes(channel))
       appendTaskEvent(requestId, channel, data)
-    const sender = target()
-    if (!sender.isDestroyed()) sender.send(channel, data)
+    // Commit the host outcome even if the renderer disconnects during delivery.
     if (channel === 'chat:done')
       finishChatJob(requestId, data.aborted ? 'stopped' : data.incomplete ? 'incomplete' : 'done')
     else if (channel === 'chat:error') {
       finishChatJob(requestId, 'failed')
       void flushTaskLedger(requestId)
     }
+    const sender = target()
+    const streamed = ['chat:answer', 'chat:thinking', 'chat:reasoning'].includes(channel)
+    if (!sender.isDestroyed()) sender.send(channel, streamed
+      ? { ...data, requestId, streamSequence: chatStreamSequence(requestId) }
+      : data)
   }
 }
 /** Reattachment replays observations; approval requests and effects are never re-executed. */
 export function replayChatJob(job: ChatJobSnapshot, target: ChatEventTarget): void {
   if (target.isDestroyed()) return
   if (job.answer)
-    target.send('chat:answer', { requestId: job.id, chunk: job.answer, replace: true })
+    target.send('chat:answer', { requestId: job.id, chunk: job.answer, replace: true, streamSequence: job.streamSequence })
   for (const item of job.events)
     if (
       [

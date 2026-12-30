@@ -32,6 +32,7 @@
     "checks/context-recall-labels.ts",
     "checks/paraphrase-recall.ts",
     "checks/embedding-recall.ts",
+    "src/workers/rename-symbol.ts",
     "tests/**/*",
     "vitest.config.ts",
     "electron.dev.config.ts",

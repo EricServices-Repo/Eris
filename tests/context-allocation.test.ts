@@ -1,3 +1,4 @@
+import { intakeHistory } from '../electron/main/services/history-selection'
 import { describe, expect, it } from 'vitest'
 
 import { compactHistory } from '../electron/main/services/chat-prompt'
@@ -97,10 +98,19 @@ describe('compactHistory by budget', () => {
 
   it('never exceeds its budget', () => {
     for (const chars of [10, 300, 5_000, 40_000]) {
-      const { recent } = compactHistory(conversation(60, chars), 6_000)
+      const { recent, summary } = compactHistory(conversation(60, chars), 6_000)
       const total = recent.reduce((sum, message) => sum + message.content.length, 0)
-      expect(total).toBeLessThanOrEqual(6_000)
+      expect(total + summary.length).toBeLessThanOrEqual(6_000)
     }
+  })
+
+  it('preserves final instructions for intake and reports loss at zero budget', () => {
+    const turns = [{ role: 'user' as const, content: 'x'.repeat(3000) + 'keep main.ts' }]
+    const projected = intakeHistory(turns)
+    expect(projected[0]!.content).toMatch(/keep main\.ts$/)
+    expect(projected[0]!.content.length).toBe(1200)
+    expect(compactHistory(turns, 1200)).toMatchObject({ shortened: 1, recent: projected })
+    expect(compactHistory(turns, 0)).toMatchObject({ omitted: 1, recent: [], summary: '' })
   })
 
   it('always keeps both sides of the last exchanges', () => {

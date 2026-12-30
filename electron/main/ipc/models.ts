@@ -1,17 +1,14 @@
 import { connectDetectedModelService, getModelSetupOptions } from '../services/model-setup'
 import { currentLoadedModel } from '../services/model-runtime'
 import { inferenceGovernorStatus } from '../services/inference-governor'
-import { ipcMain } from 'electron'
+import { dialog, ipcMain, shell } from 'electron'
+import { builtinModelsDir, localModelsDir } from '../services/paths'
+import { importLegacyFile, legacyFiles, trashLegacyFile } from '../services/legacy-model-files'
 import { createHash } from 'crypto'
 import { getResolvedSettings, setSettings } from '../services/settings'
 import { connectionsWithDiscoveredModels, getModelsStatus } from '../services/model-catalog'
 import {
-  cancelBuiltinDownload,
-  deleteBuiltinModel,
   disposeRuntime,
-  downloadBuiltinModel,
-  getBuiltinStatuses,
-  verifyBuiltinModel,
   warmLocalInference
 } from '../services/builtin-model'
 import {
@@ -156,37 +153,24 @@ export function registerModelsIpc(): void {
     return warmLocalInference(settings, modelRef)
   })
 
-  ipcMain.handle('models:builtinStatus', () => getBuiltinStatuses())
-
-  ipcMain.handle('models:downloadBuiltin', async (event, id: string) => {
-    const modelId = id || 'composer-lite'
-    logInfo('Builtin model download start', { id: modelId })
-    try {
-      const status = await downloadBuiltinModel(modelId, (progress) => {
-        event.sender.send('models:downloadProgress', progress)
+  ipcMain.handle('models:legacyFiles', () => legacyFiles(builtinModelsDir()))
+  ipcMain.handle('models:importLegacy', async (_event, name: string) => {
+    await importLegacyFile(builtinModelsDir(), localModelsDir(), name)
+  })
+  ipcMain.handle('models:trashLegacy', async (_event, name: string) => {
+    const dir = builtinModelsDir()
+    await trashLegacyFile(dir, name, async () => {
+      const { response } = await dialog.showMessageBox({
+        type: 'warning',
+        message: 'Move this retired model to the trash?',
+        detail: name,
+        buttons: ['Cancel', 'Move to trash'],
+        defaultId: 0,
+        cancelId: 0
       })
-      logInfo('Builtin model download complete', { id: modelId, ready: status.ready })
-      return status
-    } catch (err) {
-      const message = flattenError(err)
-      logError('Builtin model download failed', { id: modelId, error: message })
-      throw new Error(message)
-    }
-  })
-
-  ipcMain.handle('models:cancelDownload', () => {
-    cancelBuiltinDownload()
-    cancelLocalDownload()
-    logWarn('Model download cancelled')
-    return true
-  })
-
-  ipcMain.handle('models:deleteBuiltin', (_e, id: string) => {
-    return deleteBuiltinModel(id || 'composer-lite')
-  })
-
-  ipcMain.handle('models:verifyBuiltin', async (_e, id: string) => {
-    return verifyBuiltinModel(id || 'composer-lite')
+      return response === 1
+    }, (file) => shell.trashItem(file))
+    return legacyFiles(dir)
   })
 
   ipcMain.handle('models:localStatus', () => getLocalStatuses())

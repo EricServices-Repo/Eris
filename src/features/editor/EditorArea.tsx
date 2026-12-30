@@ -1,4 +1,5 @@
-import { completionWindow } from '@/shared/inline-completion'
+import { installNextEdit } from './next-edit'
+import { completionModel, completionWindow, typedRemainder, type CompletionSample } from '@/shared/inline-completion'
 import { PanelActions } from '@/components/PanelActions'
 import { LanguageTools } from './LanguageTools'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -57,12 +58,8 @@ export function EditorArea({
   const active = tabs.find((t) => t.path === activePath) ?? null
   const activeRef = useRef(active)
   activeRef.current = active
-  const runtimeRef = useRef({
-    onToggleBreakpoint,
-    settings,
-    requestTabComplete: () => {},
-    acceptGhost: () => {}
-  })
+  const runtimeRef = useRef({ onToggleBreakpoint, settings, chatBusy, hasReadyModel })
+  runtimeRef.current = { onToggleBreakpoint, settings, chatBusy, hasReadyModel }
   const diffGeneration = useRef(0)
   useEffect(() => {
     disposeClosedModels(tabs.map((tab) => tab.path))
@@ -73,26 +70,11 @@ export function EditorArea({
   const [editBusy, setEditBusy] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
   const [completeHint, setCompleteHint] = useState<string | null>(null)
-  const ghostRef = useRef<{ text: string; model: monaco.editor.ITextModel; version: number; offset: number } | null>(null)
-  const ghostContextRef = useRef<monaco.editor.IContextKey<boolean> | null>(null)
-  const decorationRef = useRef<string[]>([])
   const bpDecorationRef = useRef<string[]>([])
   const patchDecorationRef = useRef<string[]>([])
   const hunkZoneRef = useRef<string[]>([])
   const disposablesRef = useRef<monaco.IDisposable[]>([])
-  const completeReqRef = useRef(0)
-  const suggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lspTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const clearGhost = useCallback(() => {
-    const ed = editorRef.current
-    ghostRef.current = null
-    ghostContextRef.current?.reset()
-    completeReqRef.current++
-    if (ed) {
-      decorationRef.current = ed.deltaDecorations(decorationRef.current, [])
-    }
-  }, [])
 
   const applyMarkerList = useCallback(
     (
@@ -316,120 +298,11 @@ export function EditorArea({
     }
   }, [active, editInstruction, hasReadyModel, onChange])
 
-  const requestTabComplete = useCallback(
-    async (opts?: { quiet?: boolean }) => {
-      const ed = editorRef.current
-      if (!ed || !active || !hasReadyModel) return
-      const model = ed.getModel()
-      const pos = ed.getPosition()
-      if (!model || !pos) return
-      // Skip when there is a selection (user is not mid-type)
-      const sel = ed.getSelection()
-      if (sel && !sel.isEmpty()) return
-      const offset = model.getOffsetAt(pos)
-      const version = model.getVersionId()
-      const { start, end } = completionWindow(offset, model.getValueLength())
-      const prefix = model.getValueInRange(monaco.Range.fromPositions(model.getPositionAt(start), pos))
-      const suffix = model.getValueInRange(monaco.Range.fromPositions(pos, model.getPositionAt(end)))
-      if ((prefix + suffix).trim().length < 2) return
-      clearGhost()
-      const requestId = `c-${++completeReqRef.current}`
-      if (!opts?.quiet) setCompleteHint('Completing…')
-      void window.ide.aiCompleteCancel()
-      const result = await window.ide.aiComplete({
-        path: active.path,
-        language: active.language,
-        prefix,
-        suffix,
-        requestId
-      })
-      if (requestId !== `c-${completeReqRef.current}`) return
-      if (!result.ok || !result.text) {
-        if (!opts?.quiet) {
-          setCompleteHint(result.error || 'No suggestion')
-          setTimeout(() => setCompleteHint(null), 2500)
-        }
-        return
-      }
-      const posNow = ed.getPosition()
-      if (editorRef.current !== ed || ed.getModel() !== model || !posNow ||
-          model.getVersionId() !== version || model.getOffsetAt(posNow) !== offset ||
-          !ed.getSelection()?.isEmpty()) return
-      ghostRef.current = { text: result.text, model, version, offset }
-      ghostContextRef.current?.set(true)
-      const preview = result.text.split('\n')[0] || result.text
-      decorationRef.current = ed.deltaDecorations(decorationRef.current, [
-        {
-          range: new monaco.Range(
-            posNow.lineNumber,
-            posNow.column,
-            posNow.lineNumber,
-            posNow.column
-          ),
-          options: {
-            after: {
-              content: preview.slice(0, 80) + (result.text.includes('\n') ? '…' : ''),
-              inlineClassName: 'eris-ghost-text'
-            }
-          }
-        }
-      ])
-      setCompleteHint('Tab to accept · Esc to dismiss')
-    },
-    [active, hasReadyModel, clearGhost]
-  )
-
-  const scheduleInlineSuggest = useCallback(() => {
-    if (!settings.editor.inlineSuggest) return
-    if (chatBusy || !hasReadyModel) {
-      setCompleteHint('Tab complete pauses while chat is busy')
-      return
-    }
-    if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current)
-    suggestTimerRef.current = setTimeout(() => {
-      void requestTabComplete({ quiet: true })
-    }, 280)
-  }, [requestTabComplete, settings.editor.inlineSuggest, chatBusy, hasReadyModel])
-
-  const acceptGhost = useCallback(() => {
-    const ed = editorRef.current
-    const ghost = ghostRef.current
-    if (!ed || !ghost || !active) return false
-    const pos = ed.getPosition()
-    if (!pos || ed.getModel() !== ghost.model || ghost.model.getVersionId() !== ghost.version ||
-        ghost.model.getOffsetAt(pos) !== ghost.offset || !ed.getSelection()?.isEmpty()) {
-      clearGhost()
-      return false
-    }
-    ed.executeEdits('eris-tab-complete', [
-      {
-        range: new monaco.Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column),
-        text: ghost.text,
-        forceMoveMarkers: true
-      }
-    ])
-    onChange(active.path, ed.getValue())
-    clearGhost()
-    setCompleteHint('Inserted')
-    setTimeout(() => setCompleteHint(null), 1200)
-    return true
-  }, [active, clearGhost, onChange])
-
-  runtimeRef.current = {
-    onToggleBreakpoint,
-    settings,
-    requestTabComplete: () => {
-      void requestTabComplete()
-    },
-    acceptGhost: () => {
-      acceptGhost()
-    }
+  const requestTabComplete = () => {
+    const editor = editorRef.current
+    editor?.focus()
+    editor?.trigger('eris', 'editor.action.inlineSuggest.trigger', {})
   }
-  useEffect(() => {
-    completeReqRef.current++
-    clearGhost()
-    if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current)
-  }, [activeTabPath, clearGhost])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -577,8 +450,8 @@ export function EditorArea({
             path={active.path}
             dirty={active.dirty}
             editorWillUnmount={() => {
-              clearGhost()
-              ghostContextRef.current = null
+              for (const d of disposablesRef.current) d.dispose()
+              disposablesRef.current = []
               editorRef.current = null
             }}
             language={active.language}
@@ -588,7 +461,6 @@ export function EditorArea({
             }
             onChange={(value) => {
               if (showPatchBar) return
-              clearGhost()
               onChange(active.path, value ?? '')
               const text = value ?? ''
               if (lspTimerRef.current) clearTimeout(lspTimerRef.current)
@@ -599,7 +471,6 @@ export function EditorArea({
                   text
                 })
               }, 250)
-              scheduleInlineSuggest()
             }}
             editorDidMount={(editor) => {
               editorRef.current = editor
@@ -769,23 +640,62 @@ export function EditorArea({
                 })()
               })
 
-              editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.Backslash, () => {
-                if (suggestTimerRef.current) clearTimeout(suggestTimerRef.current)
-                void runtimeRef.current.requestTabComplete()
-              })
-              ghostContextRef.current = editor.createContextKey('erisInlineGhost', false)
-              disposablesRef.current.push(editor.onDidChangeCursorSelection(() => {
-                clearGhost()
-                setCompleteHint(null)
+              editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.Backslash, requestTabComplete)
+              disposablesRef.current.push(installNextEdit(editor,
+                () => runtimeRef.current.settings.editor.nextEdit ?? 'off', () => activeRef.current?.language ?? ''))
+              const recent = new WeakMap<object, CompletionSample & { text: string; time: number }>()
+              // Monaco owns multiline rendering, partial acceptance, typing through and Tab.
+              disposablesRef.current.push(monaco.languages.registerInlineCompletionsProvider('*', {
+                async provideInlineCompletions(model, position, context, token) {
+                  const tab = activeRef.current
+                  const explicit = context.triggerKind === monaco.languages.InlineCompletionTriggerKind.Explicit
+                  const current = () => {
+                    const live = runtimeRef.current
+                    return !token.isCancellationRequested && !model.isDisposed() &&
+                      editorRef.current === editor && editor.getModel() === model &&
+                      activeRef.current?.path === tab?.path && live.hasReadyModel &&
+                      (!live.chatBusy || completionModel(live.settings).startsWith('local:')) &&
+                      (explicit || live.settings.editor.inlineSuggest) &&
+                      editor.getPosition()?.equals(position) && editor.getSelection()?.isEmpty()
+                  }
+                  if (!tab || !current()) return
+                  const version = model.getVersionId()
+                  const offset = model.getOffsetAt(position)
+                  const { start, end } = completionWindow(offset, model.getValueLength())
+                  const prefix = model.getValueInRange(monaco.Range.fromPositions(model.getPositionAt(start), position))
+                  const suffix = model.getValueInRange(monaco.Range.fromPositions(position, model.getPositionAt(end)))
+                  if ((prefix + suffix).trim().length < 2) return
+                  const modelRef = completionModel(runtimeRef.current.settings)
+                  const sample = { prefix, suffix, offset, modelRef, path: tab.path, language: tab.language }
+                  const cached = recent.get(model)
+                  if (!explicit && cached && performance.now() - cached.time < 10000) {
+                    const rest = typedRemainder(cached, sample)
+                    if (rest) return { items: [{ insertText: rest, range: monaco.Range.fromPositions(position) }] }
+                  }
+                  recent.delete(model)
+                  const requestId = crypto.randomUUID()
+                  const cancel = token.onCancellationRequested(() => void window.ide.aiCompleteCancel(requestId))
+                  try {
+                    const result = await window.ide.aiComplete({
+                      path: tab.path, language: tab.language, prefix, suffix, requestId
+                    })
+                    if (!current() || model.getVersionId() !== version) return
+                    if (!result.ok || !result.text) {
+                      if (explicit) {
+                        setCompleteHint(result.error || 'No suggestion')
+                        setTimeout(() => setCompleteHint(null), 2500)
+                      }
+                      return
+                    }
+                    if (completionModel(runtimeRef.current.settings) !== modelRef) return
+                    recent.set(model, { ...sample, text: result.text, time: performance.now() })
+                    return { items: [{ insertText: result.text, range: monaco.Range.fromPositions(position) }] }
+                  } finally {
+                    cancel.dispose()
+                  }
+                },
+                freeInlineCompletions() {}
               }))
-              editor.addCommand(monaco.KeyCode.Tab, () => {
-                runtimeRef.current.acceptGhost()
-              }, 'erisInlineGhost && !suggestWidgetVisible && !inSnippetMode && !editorTabMovesFocus')
-              editor.addCommand(monaco.KeyCode.Escape, () => {
-                clearGhost()
-                setCompleteHint(null)
-                void window.ide.aiCompleteCancel()
-              }, 'erisInlineGhost && !suggestWidgetVisible')
 
               void applyDiagnostics(active.path)
               syncBreakpoints()

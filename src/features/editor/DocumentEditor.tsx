@@ -30,6 +30,7 @@ type Props = {
 export function DocumentEditor(props: Props) {
   const container = useRef<HTMLDivElement>(null)
   const instance = useRef<editor.IStandaloneCodeEditor | null>(null)
+  const displayed = useRef<ModelEntry | null>(null)
   const latest = useRef(props)
   latest.current = props
   const pending = useRef<{ flush: () => void; timer: ReturnType<typeof setTimeout> } | null>(null)
@@ -65,6 +66,7 @@ export function DocumentEditor(props: Props) {
       theme: current.theme
     })
     instance.current = ed
+    displayed.current = entry
     current.editorDidMount(ed)
     const subscription = ed.onDidChangeModelContent(() => {
       if (switching.current) return
@@ -82,11 +84,9 @@ export function DocumentEditor(props: Props) {
     })
     return () => {
       flush()
-      const active = ed.getModel()
-      if (active) {
-        const cached = models.get(active.uri.fsPath)
-        if (cached) cached.view = ed.saveViewState()
-      }
+      if (displayed.current && displayed.current.model === ed.getModel())
+        displayed.current.view = ed.saveViewState()
+      displayed.current = null
       subscription.dispose()
       ed.dispose()
       instance.current = null
@@ -97,10 +97,6 @@ export function DocumentEditor(props: Props) {
     const ed = instance.current!
     flush()
     const previous = ed.getModel()
-    if (previous && previous.uri.fsPath !== props.path) {
-      const cached = models.get(previous.uri.fsPath)
-      if (cached) cached.view = ed.saveViewState()
-    }
     let entry = models.get(props.path)
     const desired = props.options.readOnly ? props.value : documentText(props.path, props.value)
     if (!entry) {
@@ -113,7 +109,13 @@ export function DocumentEditor(props: Props) {
       models.set(props.path, entry)
     }
     switching.current = true
-    if (previous !== entry.model) ed.setModel(entry.model)
+    if (previous !== entry.model) {
+      // Monaco normalizes path separators and drive casing. Save against the actual model.
+      if (displayed.current && previous === displayed.current.model)
+        displayed.current.view = ed.saveViewState()
+      ed.setModel(entry.model)
+      displayed.current = entry
+    }
     monaco.editor.setModelLanguage(entry.model, props.language)
     if (entry.model.getValue() !== desired) {
       ed.pushUndoStop()

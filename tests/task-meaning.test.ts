@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, realpathSync, writeFileSync } from 'fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 const model = vi.hoisted(() => ({ response: '', stall: false, requests: [] as Array<Record<string, unknown>> }))
@@ -12,7 +12,7 @@ vi.mock('../electron/main/services/chat-runtime', () => ({
 }))
 import { resolveTaskIntent, resolveTaskDecision } from '../electron/main/services/task-resolver'
 import { reviewTaskOutcome } from '../electron/main/services/task-outcome'
-import { createTaskContract } from '../electron/main/services/task-intake'
+import { captureTaskInput, compileTaskContract, createTaskContract } from '../electron/main/services/task-intake'
 import { getDefaults } from '../electron/main/services/settings'
 import { planInitialChatTurn, resolveChatTurnContract } from '../electron/main/services/chat-turn'
 import { runAgentWithWorkspaceTools } from '../electron/main/services/agent/loop'
@@ -93,7 +93,14 @@ describe('task meaning resolution', () => {
     ['Comment créer une page dans ce projet ?', 'answer'],
     ['Wie erstelle ich eine Seite in diesem Projekt?', 'answer'],
     ['Como criar uma página neste projeto?', 'answer'],
-    ['Crea un cuento sobre un perro', 'answer']
+    ['Crea un cuento sobre un perro', 'answer'],
+    ['Aggiungi una pagina in questo progetto', 'edit'],
+    ['Maak een pagina in dit project', 'edit'],
+    ['Создай страницу в этом проекте', 'edit'],
+    ['请在这个项目中添加页面', 'edit'],
+    ['このプロジェクトにページを追加してください', 'edit'],
+    ['このプロジェクトにページを追加する方法は？', 'answer'],
+    ['Come aggiungere una pagina in questo progetto?', 'answer']
   ] as const
 
   for (const resolver of ['unavailable', 'malformed', 'accepted'] as const) {
@@ -166,6 +173,21 @@ describe('semantic outcome check', () => {
     reason: 'test',
     method: 'heuristic'
   }
+  it('replays a canonical snapshot after the workspace or role changes', () => {
+    const root = mkdtempSync(join(tmpdir(), 'eris-compiler-'))
+    const request = {
+      plan: { ...plan, mode: 'ask' as const, toolPolicy: 'full' as const }, workspacePath: root,
+      text: 'Review the existing app without changing files.'
+    }
+    const snapshot = captureTaskInput(request)
+    const result = compileTaskContract(snapshot)
+    request.plan.intent = 'edit'
+    rmSync(root, { recursive: true, force: true })
+    expect(compileTaskContract(snapshot)).toEqual(result)
+    expect(result.intent).toBe('review')
+    expect(result.authority).toMatchObject({ edit: false, execute: 'none', externalEffects: false })
+  })
+
   const task = () =>
     createTaskContract({ workspacePath: null, text: 'Review booking behavior', plan })
   it('bounds an evaluator that ignores abort without claiming execution failed', async () => {

@@ -34,6 +34,7 @@ export type HandoffReplayReport = {
 export function evaluateHandoffReplay(report: HandoffReplayReport | undefined) {
   if (!report) return ['Missing handoff replay report']
   const failures: string[] = []
+  if (report.version !== 1) failures.push('Unsupported handoff replay version')
   if (report.evidence !== 'deterministic-scripted')
     failures.push(`Unexpected evidence label ${String(report.evidence)}`)
   for (const family of HANDOFF_REPLAY_FAMILIES)
@@ -41,6 +42,10 @@ export function evaluateHandoffReplay(report: HandoffReplayReport | undefined) {
       failures.push(`Replay has no scenario for ${family}`)
   for (const row of report.rows) {
     const label = `${row.family} ${row.scenario}`
+    if (!Number.isSafeInteger(row.modelCalls) || row.modelCalls < 0 ||
+        !Number.isSafeInteger(row.dispatchedChars) || row.dispatchedChars < 0 ||
+        (row.modelCalls === 0) !== (row.dispatchedChars === 0))
+      failures.push(`${label}: invalid dispatch accounting`)
     if (row.outcome !== row.expectedOutcome)
       failures.push(`${label}: ended ${row.outcome}, expected ${row.expectedOutcome}`)
     for (const marker of row.requiredMarkers)

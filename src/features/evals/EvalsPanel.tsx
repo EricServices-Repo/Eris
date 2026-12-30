@@ -1,3 +1,4 @@
+import { displayModelRef } from '@/shared/legacy-model-ref'
 import { useCallback, useEffect, useState } from 'react'
 import {
   CORPUS_RUN_COVERAGE,
@@ -260,7 +261,7 @@ export function EvalsPanel({ open, models, defaultModel, onClose }: Props) {
         <select value={model} onChange={(event) => setModel(event.target.value)}>
           {(models.includes(model) ? models : [model, ...models]).filter(Boolean).map((item) => (
             <option key={item} value={item}>
-              {item.replace(/^builtin:/, '')}
+              {displayModelRef(item)}
             </option>
           ))}
         </select>
@@ -340,7 +341,7 @@ export function EvalsPanel({ open, models, defaultModel, onClose }: Props) {
             ? board.scores
                 .map(
                   (score) =>
-                    `${score.model.replace(/^builtin:/, '')} · ${score.intent}  ${Math.round(score.successRate * 100)}%  (${score.passed}/${score.runs})  avg ${score.avgSteps.toFixed(1)} steps`
+                    `${displayModelRef(score.model)} · ${score.intent}  ${Math.round(score.successRate * 100)}%  (${score.passed}/${score.runs})  avg ${score.avgSteps.toFixed(1)} steps`
                 )
                 .join('\n')
             : 'No scores yet. Run the suite to measure a model.'}
@@ -349,7 +350,7 @@ export function EvalsPanel({ open, models, defaultModel, onClose }: Props) {
                 .slice(0, 12)
                 .map(
                   (result) =>
-                    `${result.ok ? 'ok' : 'fail'}  ${result.taskId}  ${result.model.replace(/^builtin:/, '')}${result.error ? `  ${result.error}` : ''}`
+                    `${result.ok ? 'ok' : 'fail'}  ${result.taskId}  ${displayModelRef(result.model)}${result.error ? `  ${result.error}` : ''}`
                 )
                 .join('\n')}`
             : ''}

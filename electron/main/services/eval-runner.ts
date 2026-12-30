@@ -201,6 +201,26 @@ function runCheck(workspacePath: string, check: EvalCheck, ctx: EvalContext): Ev
         const detail = compileOracleFiles(workspacePath, check.files)
         return detail ? fail(check, detail) : pass(check, `Typechecked ${check.files.length} declared files`)
       }
+      case 'route_reachability': {
+        // Fixture contract: a JSON object mapping each route to its outbound links.
+        // Never execute a generated router or trust an answer's route list.
+        const graph = JSON.parse(readOracleArtifact(workspacePath, check.path))
+        if (!graph || Array.isArray(graph) || typeof graph !== 'object')
+          return fail(check, 'Expected a route map')
+        const reachable = new Set([check.start])
+        for (const route of reachable) {
+          if (!Object.hasOwn(graph, route) || !Array.isArray(graph[route]))
+            return fail(check, 'Missing or invalid route ' + route)
+          for (const link of graph[route]) {
+            if (typeof link !== 'string' || !link) return fail(check, 'Invalid route link')
+            reachable.add(link)
+          }
+        }
+        const missing = check.destinations.filter((route) => !reachable.has(route))
+        return missing.length
+          ? fail(check, 'Unreachable routes: ' + missing.join(', '))
+          : pass(check, 'All required routes reachable in the declared route map')
+      }
       case 'json_fields': {
         const data: unknown = JSON.parse(readOracleArtifact(workspacePath, check.path))
         for (const field of check.fields) {

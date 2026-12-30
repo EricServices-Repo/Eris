@@ -1,0 +1,214 @@
+{
+  "stage": "Live built local worker, fixed model. Excludes Auto routing, tools, IPC renderer and provider endpoints.",
+  "version": "0.7.16",
+  "source": "f0f995b2a5728f29f9d13a2d69b4a2fb6096f9e7",
+  "workerDigest": "17cce0887fcdbee83bad892a46aefd26e9dcb113460eabe0296ab82d34fc4678",
+  "platform": "win32",
+  "model": "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
+  "runs": [
+    {
+      "temperature": 0,
+      "physicalLoads": 1,
+      "preparationRequests": 2,
+      "first": {
+        "text": "",
+        "durationMs": 4182,
+        "physicalLoad": true,
+        "gpu": "vulkan"
+      },
+      "second": {
+        "text": "",
+        "durationMs": 0,
+        "physicalLoad": false,
+        "gpu": "vulkan"
+      },
+      "review": {
+        "text": "The function is named \"add\" but performs subtraction instead of addition.",
+        "firstTextMs": 123,
+        "durationMs": 382,
+        "termination": {
+          "reason": "eos",
+          "raw": "eogToken",
+          "maxOutputTokens": 256,
+          "promptTokens": 53,
+          "contextTokens": 8192,
+          "outputTokens": 14,
+          "firstTokenMs": 75,
+          "firstTextMs": 75,
+          "outputTokenSource": "measured"
+        }
+      },
+      "edit": {
+        "text": "function add(a, b) { return a + b; }",
+        "firstTextMs": 133,
+        "durationMs": 367,
+        "termination": {
+          "reason": "eos",
+          "raw": "eogToken",
+          "maxOutputTokens": 256,
+          "promptTokens": 94,
+          "contextTokens": 8192,
+          "outputTokens": 13,
+          "firstTokenMs": 98,
+          "firstTextMs": 98,
+          "outputTokenSource": "measured"
+        }
+      },
+      "passed": true,
+      "elapsedMs": 4931
+    },
+    {
+      "temperature": 0,
+      "physicalLoads": 0,
+      "preparationRequests": 2,
+      "first": {
+        "text": "",
+        "durationMs": 0,
+        "physicalLoad": false,
+        "gpu": "vulkan"
+      },
+      "second": {
+        "text": "",
+        "durationMs": 0,
+        "physicalLoad": false,
+        "gpu": "vulkan"
+      },
+      "review": {
+        "text": "The function is named \"add\" but performs subtraction instead of addition.",
+        "firstTextMs": 83,
+        "durationMs": 339,
+        "termination": {
+          "reason": "eos",
+          "raw": "eogToken",
+          "maxOutputTokens": 256,
+          "promptTokens": 53,
+          "contextTokens": 8192,
+          "outputTokens": 14,
+          "firstTokenMs": 55,
+          "firstTextMs": 55,
+          "outputTokenSource": "measured"
+        }
+      },
+      "edit": {
+        "text": "function add(a, b) { return a + b; }",
+        "firstTextMs": 119,
+        "durationMs": 355,
+        "termination": {
+          "reason": "eos",
+          "raw": "eogToken",
+          "maxOutputTokens": 256,
+          "promptTokens": 94,
+          "contextTokens": 8192,
+          "outputTokens": 13,
+          "firstTokenMs": 90,
+          "firstTextMs": 90,
+          "outputTokenSource": "measured"
+        }
+      },
+      "passed": true,
+      "elapsedMs": 695
+    },
+    {
+      "temperature": 0.2,
+      "physicalLoads": 0,
+      "preparationRequests": 2,
+      "first": {
+        "text": "",
+        "durationMs": 0,
+        "physicalLoad": false,
+        "gpu": "vulkan"
+      },
+      "second": {
+        "text": "",
+        "durationMs": 0,
+        "physicalLoad": false,
+        "gpu": "vulkan"
+      },
+      "review": {
+        "text": "The function is named \"add\" but performs subtraction instead.",
+        "firstTextMs": 85,
+        "durationMs": 304,
+        "termination": {
+          "reason": "eos",
+          "raw": "eogToken",
+          "maxOutputTokens": 256,
+          "promptTokens": 53,
+          "contextTokens": 8192,
+          "outputTokens": 12,
+          "firstTokenMs": 56,
+          "firstTextMs": 56,
+          "outputTokenSource": "measured"
+        }
+      },
+      "edit": {
+        "text": "```javascript\nfunction add(a, b) {\n  return a + b;\n}\n```",
+        "firstTextMs": 118,
+        "durationMs": 452,
+        "termination": {
+          "reason": "eos",
+          "raw": "eogToken",
+          "maxOutputTokens": 256,
+          "promptTokens": 92,
+          "contextTokens": 8192,
+          "outputTokens": 18,
+          "firstTokenMs": 90,
+          "firstTextMs": 90,
+          "outputTokenSource": "measured"
+        }
+      },
+      "passed": true,
+      "elapsedMs": 757
+    },
+    {
+      "temperature": 0.2,
+      "physicalLoads": 0,
+      "preparationRequests": 2,
+      "first": {
+        "text": "",
+        "durationMs": 0,
+        "physicalLoad": false,
+        "gpu": "vulkan"
+      },
+      "second": {
+        "text": "",
+        "durationMs": 0,
+        "physicalLoad": false,
+        "gpu": "vulkan"
+      },
+      "review": {
+        "text": "The function is named \"add\" but performs subtraction instead.",
+        "firstTextMs": 85,
+        "durationMs": 304,
+        "termination": {
+          "reason": "eos",
+          "raw": "eogToken",
+          "maxOutputTokens": 256,
+          "promptTokens": 53,
+          "contextTokens": 8192,
+          "outputTokens": 12,
+          "firstTokenMs": 55,
+          "firstTextMs": 55,
+          "outputTokenSource": "measured"
+        }
+      },
+      "edit": {
+        "text": "function add(a, b) { return a + b; }",
+        "firstTextMs": 119,
+        "durationMs": 358,
+        "termination": {
+          "reason": "eos",
+          "raw": "eogToken",
+          "maxOutputTokens": 256,
+          "promptTokens": 92,
+          "contextTokens": 8192,
+          "outputTokens": 13,
+          "firstTokenMs": 88,
+          "firstTextMs": 88,
+          "outputTokenSource": "measured"
+        }
+      },
+      "passed": true,
+      "elapsedMs": 662
+    }
+  ]
+}

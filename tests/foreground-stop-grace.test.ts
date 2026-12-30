@@ -45,6 +45,7 @@ describe('foreground queue stop grace period', () => {
     await expect(second).resolves.toBe('second done')
     expect(secondStarted).toHaveBeenCalledTimes(1)
     expect(queue.detachedCount).toBe(1)
+    await expect(queue.run('first', owner, async () => {})).rejects.toThrow(/already admitted/)
 
     // The stopped work finally fails; that is neither unhandled nor counted.
     stuck.reject(Object.assign(new Error('late'), { name: 'AbortError' }))

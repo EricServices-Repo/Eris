@@ -1,0 +1,658 @@
+{
+  "version": 1,
+  "evidence": "model-embedding",
+  "space": {
+    "indexVersion": 1,
+    "provider": "node-llama-cpp-cpu",
+    "model": "bge-small-en-v1.5-q8_0.gguf@ec38e8da142596ba",
+    "dimensions": 384,
+    "tokenizer": "gguf:[\"Represent this sentence for searching relevant passages: \",\"\"]"
+  },
+  "fusion": {
+    "hybrid": {
+      "method": "reciprocal-rank",
+      "k": 60
+    },
+    "bestRank": {
+      "method": "best-rank"
+    }
+  },
+  "missDepth": 5,
+  "byCategory": {
+    "lexical-control": {
+      "cases": 6,
+      "lexical": {
+        "recallAt1": 1,
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "misses": []
+      },
+      "embedding": {
+        "recallAt1": 1,
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "misses": []
+      },
+      "hybrid": {
+        "recallAt1": 1,
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "misses": []
+      },
+      "bestRank": {
+        "recallAt1": 1,
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "misses": []
+      }
+    },
+    "synonym": {
+      "cases": 7,
+      "lexical": {
+        "recallAt1": 0.2857142857142857,
+        "recallAt3": 0.42857142857142855,
+        "recallAt5": 0.42857142857142855,
+        "misses": [
+          "syn-login",
+          "syn-money",
+          "syn-crash",
+          "syn-cheap"
+        ]
+      },
+      "embedding": {
+        "recallAt1": 0.8571428571428571,
+        "recallAt3": 0.8571428571428571,
+        "recallAt5": 0.8571428571428571,
+        "misses": [
+          "syn-crash"
+        ]
+      },
+      "hybrid": {
+        "recallAt1": 0.2857142857142857,
+        "recallAt3": 0.42857142857142855,
+        "recallAt5": 0.42857142857142855,
+        "misses": [
+          "syn-login",
+          "syn-money",
+          "syn-crash",
+          "syn-cheap"
+        ]
+      },
+      "bestRank": {
+        "recallAt1": 0.2857142857142857,
+        "recallAt3": 0.8571428571428571,
+        "recallAt5": 0.8571428571428571,
+        "misses": [
+          "syn-crash"
+        ]
+      }
+    },
+    "abbreviation": {
+      "cases": 5,
+      "lexical": {
+        "recallAt1": 0.4,
+        "recallAt3": 0.8,
+        "recallAt5": 0.8,
+        "misses": [
+          "abbr-k8s"
+        ]
+      },
+      "embedding": {
+        "recallAt1": 1,
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "misses": []
+      },
+      "hybrid": {
+        "recallAt1": 0.6,
+        "recallAt3": 0.8,
+        "recallAt5": 0.8,
+        "misses": [
+          "abbr-k8s"
+        ]
+      },
+      "bestRank": {
+        "recallAt1": 0.6,
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "misses": []
+      }
+    },
+    "inflection": {
+      "cases": 5,
+      "lexical": {
+        "recallAt1": 0.4,
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "misses": []
+      },
+      "embedding": {
+        "recallAt1": 1,
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "misses": []
+      },
+      "hybrid": {
+        "recallAt1": 0.4,
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "misses": []
+      },
+      "bestRank": {
+        "recallAt1": 0.4,
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "misses": []
+      }
+    },
+    "description": {
+      "cases": 5,
+      "lexical": {
+        "recallAt1": 0.2,
+        "recallAt3": 0.4,
+        "recallAt5": 0.4,
+        "misses": [
+          "desc-login-thing",
+          "desc-rounding",
+          "desc-flake"
+        ]
+      },
+      "embedding": {
+        "recallAt1": 0.2,
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "misses": []
+      },
+      "hybrid": {
+        "recallAt1": 0.2,
+        "recallAt3": 0.4,
+        "recallAt5": 0.4,
+        "misses": [
+          "desc-login-thing",
+          "desc-rounding",
+          "desc-flake"
+        ]
+      },
+      "bestRank": {
+        "recallAt1": 0.2,
+        "recallAt3": 1,
+        "recallAt5": 1,
+        "misses": []
+      }
+    }
+  },
+  "paraphrased": {
+    "cases": 22,
+    "lexical": {
+      "recallAt1": 0.3181818181818182,
+      "recallAt3": 0.6363636363636364,
+      "recallAt5": 0.6363636363636364,
+      "misses": [
+        "syn-login",
+        "syn-money",
+        "syn-crash",
+        "syn-cheap",
+        "abbr-k8s",
+        "desc-login-thing",
+        "desc-rounding",
+        "desc-flake"
+      ]
+    },
+    "embedding": {
+      "recallAt1": 0.7727272727272727,
+      "recallAt3": 0.9545454545454546,
+      "recallAt5": 0.9545454545454546,
+      "misses": [
+        "syn-crash"
+      ]
+    },
+    "hybrid": {
+      "recallAt1": 0.36363636363636365,
+      "recallAt3": 0.6363636363636364,
+      "recallAt5": 0.6363636363636364,
+      "misses": [
+        "syn-login",
+        "syn-money",
+        "syn-crash",
+        "syn-cheap",
+        "abbr-k8s",
+        "desc-login-thing",
+        "desc-rounding",
+        "desc-flake"
+      ]
+    },
+    "bestRank": {
+      "recallAt1": 0.36363636363636365,
+      "recallAt3": 0.9545454545454546,
+      "recallAt5": 0.9545454545454546,
+      "misses": [
+        "syn-crash"
+      ]
+    }
+  },
+  "latencyMs": {
+    "queryP50": 4.4,
+    "queryP95": 6.5,
+    "documentP50": 3.8,
+    "documentP95": 6.2,
+    "documents": 1176
+  },
+  "rows": [
+    {
+      "id": "ctl-oauth",
+      "category": "lexical-control",
+      "lexical": 1,
+      "embedding": 1,
+      "hybrid": 1,
+      "bestRank": 1,
+      "distractor": {
+        "lexical": 2,
+        "embedding": 2,
+        "hybrid": 2,
+        "bestRank": 2
+      }
+    },
+    {
+      "id": "ctl-currency",
+      "category": "lexical-control",
+      "lexical": 1,
+      "embedding": 1,
+      "hybrid": 1,
+      "bestRank": 1,
+      "distractor": {
+        "lexical": null,
+        "embedding": 41,
+        "hybrid": 41,
+        "bestRank": 41
+      }
+    },
+    {
+      "id": "ctl-retry",
+      "category": "lexical-control",
+      "lexical": 1,
+      "embedding": 1,
+      "hybrid": 1,
+      "bestRank": 1,
+      "distractor": {
+        "lexical": 2,
+        "embedding": 2,
+        "hybrid": 2,
+        "bestRank": 2
+      }
+    },
+    {
+      "id": "ctl-postgres",
+      "category": "lexical-control",
+      "lexical": 1,
+      "embedding": 1,
+      "hybrid": 1,
+      "bestRank": 1,
+      "distractor": {
+        "lexical": null,
+        "embedding": 2,
+        "hybrid": 14,
+        "bestRank": 3
+      }
+    },
+    {
+      "id": "ctl-flag",
+      "category": "lexical-control",
+      "lexical": 1,
+      "embedding": 1,
+      "hybrid": 1,
+      "bestRank": 1,
+      "distractor": {
+        "lexical": 2,
+        "embedding": 2,
+        "hybrid": 2,
+        "bestRank": 2
+      }
+    },
+    {
+      "id": "ctl-timeout",
+      "category": "lexical-control",
+      "lexical": 1,
+      "embedding": 1,
+      "hybrid": 1,
+      "bestRank": 1,
+      "distractor": {
+        "lexical": 2,
+        "embedding": 2,
+        "hybrid": 2,
+        "bestRank": 2
+      }
+    },
+    {
+      "id": "syn-login",
+      "category": "synonym",
+      "lexical": null,
+      "embedding": 1,
+      "hybrid": 13,
+      "bestRank": 2,
+      "distractor": {
+        "lexical": null,
+        "embedding": 2,
+        "hybrid": 14,
+        "bestRank": 4
+      }
+    },
+    {
+      "id": "syn-money",
+      "category": "synonym",
+      "lexical": null,
+      "embedding": 1,
+      "hybrid": 13,
+      "bestRank": 2,
+      "distractor": {
+        "lexical": null,
+        "embedding": 2,
+        "hybrid": 14,
+        "bestRank": 4
+      }
+    },
+    {
+      "id": "syn-delete",
+      "category": "synonym",
+      "lexical": 1,
+      "embedding": 1,
+      "hybrid": 1,
+      "bestRank": 1,
+      "distractor": {
+        "lexical": 2,
+        "embedding": 2,
+        "hybrid": 2,
+        "bestRank": 2
+      }
+    },
+    {
+      "id": "syn-slow",
+      "category": "synonym",
+      "lexical": 2,
+      "embedding": 1,
+      "hybrid": 2,
+      "bestRank": 2,
+      "distractor": {
+        "lexical": 1,
+        "embedding": 2,
+        "hybrid": 1,
+        "bestRank": 1
+      }
+    },
+    {
+      "id": "syn-crash",
+      "category": "synonym",
+      "lexical": null,
+      "embedding": 8,
+      "hybrid": 19,
+      "bestRank": 15,
+      "distractor": {
+        "lexical": 1,
+        "embedding": 1,
+        "hybrid": 1,
+        "bestRank": 1
+      }
+    },
+    {
+      "id": "syn-forbid",
+      "category": "synonym",
+      "lexical": 1,
+      "embedding": 1,
+      "hybrid": 1,
+      "bestRank": 1,
+      "distractor": {
+        "lexical": 2,
+        "embedding": 2,
+        "hybrid": 2,
+        "bestRank": 2
+      }
+    },
+    {
+      "id": "syn-cheap",
+      "category": "synonym",
+      "lexical": null,
+      "embedding": 1,
+      "hybrid": 13,
+      "bestRank": 2,
+      "distractor": {
+        "lexical": null,
+        "embedding": 2,
+        "hybrid": 14,
+        "bestRank": 4
+      }
+    },
+    {
+      "id": "abbr-db",
+      "category": "abbreviation",
+      "lexical": 1,
+      "embedding": 1,
+      "hybrid": 1,
+      "bestRank": 1,
+      "distractor": {
+        "lexical": null,
+        "embedding": 42,
+        "hybrid": 42,
+        "bestRank": 42
+      }
+    },
+    {
+      "id": "abbr-k8s",
+      "category": "abbreviation",
+      "lexical": null,
+      "embedding": 1,
+      "hybrid": 13,
+      "bestRank": 2,
+      "distractor": {
+        "lexical": null,
+        "embedding": 37,
+        "hybrid": 39,
+        "bestRank": 39
+      }
+    },
+    {
+      "id": "abbr-ci",
+      "category": "abbreviation",
+      "lexical": 1,
+      "embedding": 1,
+      "hybrid": 1,
+      "bestRank": 1,
+      "distractor": {
+        "lexical": null,
+        "embedding": 42,
+        "hybrid": 42,
+        "bestRank": 42
+      }
+    },
+    {
+      "id": "abbr-auth",
+      "category": "abbreviation",
+      "lexical": 2,
+      "embedding": 1,
+      "hybrid": 1,
+      "bestRank": 1,
+      "distractor": {
+        "lexical": 1,
+        "embedding": 22,
+        "hybrid": 7,
+        "bestRank": 2
+      }
+    },
+    {
+      "id": "abbr-env",
+      "category": "abbreviation",
+      "lexical": 2,
+      "embedding": 1,
+      "hybrid": 2,
+      "bestRank": 2,
+      "distractor": {
+        "lexical": 1,
+        "embedding": 2,
+        "hybrid": 1,
+        "bestRank": 1
+      }
+    },
+    {
+      "id": "inf-retried",
+      "category": "inflection",
+      "lexical": 1,
+      "embedding": 1,
+      "hybrid": 1,
+      "bestRank": 1,
+      "distractor": {
+        "lexical": 2,
+        "embedding": 2,
+        "hybrid": 2,
+        "bestRank": 2
+      }
+    },
+    {
+      "id": "inf-migration",
+      "category": "inflection",
+      "lexical": 2,
+      "embedding": 1,
+      "hybrid": 2,
+      "bestRank": 2,
+      "distractor": {
+        "lexical": 1,
+        "embedding": 2,
+        "hybrid": 1,
+        "bestRank": 1
+      }
+    },
+    {
+      "id": "inf-cached",
+      "category": "inflection",
+      "lexical": 2,
+      "embedding": 1,
+      "hybrid": 2,
+      "bestRank": 2,
+      "distractor": {
+        "lexical": 1,
+        "embedding": 2,
+        "hybrid": 1,
+        "bestRank": 1
+      }
+    },
+    {
+      "id": "inf-validates",
+      "category": "inflection",
+      "lexical": 1,
+      "embedding": 1,
+      "hybrid": 1,
+      "bestRank": 1,
+      "distractor": {
+        "lexical": null,
+        "embedding": 2,
+        "hybrid": 14,
+        "bestRank": 3
+      }
+    },
+    {
+      "id": "inf-deprecated",
+      "category": "inflection",
+      "lexical": 2,
+      "embedding": 1,
+      "hybrid": 2,
+      "bestRank": 2,
+      "distractor": {
+        "lexical": 1,
+        "embedding": 2,
+        "hybrid": 1,
+        "bestRank": 1
+      }
+    },
+    {
+      "id": "desc-login-thing",
+      "category": "description",
+      "lexical": null,
+      "embedding": 2,
+      "hybrid": 14,
+      "bestRank": 3,
+      "distractor": {
+        "lexical": 1,
+        "embedding": 1,
+        "hybrid": 1,
+        "bestRank": 1
+      }
+    },
+    {
+      "id": "desc-rounding",
+      "category": "description",
+      "lexical": null,
+      "embedding": 2,
+      "hybrid": 14,
+      "bestRank": 3,
+      "distractor": {
+        "lexical": 1,
+        "embedding": 1,
+        "hybrid": 1,
+        "bestRank": 1
+      }
+    },
+    {
+      "id": "desc-index",
+      "category": "description",
+      "lexical": 2,
+      "embedding": 2,
+      "hybrid": 2,
+      "bestRank": 2,
+      "distractor": {
+        "lexical": 1,
+        "embedding": 1,
+        "hybrid": 1,
+        "bestRank": 1
+      }
+    },
+    {
+      "id": "desc-secrets",
+      "category": "description",
+      "lexical": 1,
+      "embedding": 1,
+      "hybrid": 1,
+      "bestRank": 1,
+      "distractor": {
+        "lexical": null,
+        "embedding": 2,
+        "hybrid": 14,
+        "bestRank": 3
+      }
+    },
+    {
+      "id": "desc-flake",
+      "category": "description",
+      "lexical": null,
+      "embedding": 2,
+      "hybrid": 14,
+      "bestRank": 3,
+      "distractor": {
+        "lexical": 1,
+        "embedding": 1,
+        "hybrid": 1,
+        "bestRank": 1
+      }
+    }
+  ],
+  "model": {
+    "file": "bge-small-en-v1.5-q8_0.gguf",
+    "sha256": "ec38e8da142596baa913124ae50550de284b6916bf59577ef2f0cb9660c2f514",
+    "bytes": 36806944,
+    "dimensions": 384,
+    "queryPrefix": "Represent this sentence for searching relevant passages: ",
+    "docPrefix": "",
+    "gpuLayers": 0
+  },
+  "runtime": {
+    "nodeLlamaCpp": "3.22.1",
+    "node": "v24.22.3",
+    "llama": {
+      "gpu": false,
+      "buildType": "prebuilt"
+    }
+  },
+  "host": {
+    "platform": "win32",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i9-14900K",
+    "totalMemoryBytes": 68557799424
+  },
+  "command": "node scripts/measure-embedding-recall.mjs --model node_modules/bge-small-en-v1.5-q8_0.gguf --query-prefix Represent this sentence for searching relevant passages:  --out checks/performance/observations/embedding-recall-windows.json"
+}

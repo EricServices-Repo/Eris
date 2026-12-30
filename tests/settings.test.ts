@@ -1,3 +1,4 @@
+import { completionModel } from '../src/shared/inline-completion'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { tmpdir } from 'os'
@@ -372,7 +373,8 @@ describe('RAM-CTX-055 RAM tier sizing mode', () => {
 
   it('accepts the raised manual ceiling and nothing past it', () => {
     expect(resolved({ mode: 'manual', maxMemoryMiB: 1024 }).maxMemoryMiB).toBe(1024)
-    expect(resolved({ mode: 'manual', maxMemoryMiB: 1025 }).maxMemoryMiB).toBe(128)
+    expect(resolved({ mode: 'manual', maxMemoryMiB: 2048 }).maxMemoryMiB).toBe(2048)
+    expect(resolved({ mode: 'manual', maxMemoryMiB: 2049 }).maxMemoryMiB).toBe(128)
   })
 })
 
@@ -456,3 +458,34 @@ describe('unreadable settings files', () => {
       expect(getResolvedSettings(root).agent.routing.workspaceLocalOnly).toBe(true)
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
+
+it('keeps dedicated completion selection local and independent of the chat destination', () => {
+  const defaults = structuredClone(getDefaults())
+  defaults.models.defaultModel = 'remote-coder'
+  expect(completionModel(defaults)).toBe('remote-coder')
+  defaults.editor.completionModel = 'local:code'
+  expect(completionModel(SettingsSchema.parse(defaults))).toBe('local:code')
+  expect(defaults.models.defaultModel).toBe('remote-coder')
+  for (const invalid of ['remote-coder', 'auto-any', 'local:']) {
+    defaults.editor.completionModel = invalid
+    expect(SettingsSchema.safeParse(defaults).success).toBe(false)
+  }
+})
+
+it('requires user consent for saving code vectors even in a trusted workspace', () => {
+  const root = mkdtempSync(join(tmpdir(), 'eris-code-cache-'))
+  try {
+    writeUserSettings({})
+    setWorkspaceTrusted(root, true)
+    setSettings('workspace', { intelligence: { cacheCodeVectors: true } }, root)
+    expect(getResolvedSettings(root).intelligence.cacheCodeVectors).toBe(false)
+    setSettings('user', { intelligence: { cacheCodeVectors: true } }, root)
+    expect(getResolvedSettings(root).intelligence.cacheCodeVectors).toBe(true)
+    setSettings('workspace', { intelligence: { cacheCodeVectors: false } }, root)
+    expect(getResolvedSettings(root).intelligence.cacheCodeVectors).toBe(false)
+  } finally {
+    setWorkspaceTrusted(root, false)
+    writeUserSettings({})
+    rmSync(root, { recursive: true, force: true })
+  }
+})

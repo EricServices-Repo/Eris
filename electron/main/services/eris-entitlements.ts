@@ -92,20 +92,8 @@ export function getUsageEntitlement(
     if (cloudJobs.limit != null) cloudJobs.ratio = 1
   }
 
-  // Local chat/tokens are free (they run on the user's machine). Only usage that
-  // spends our compute — Cloud Agent jobs — can block, and that is enforced in
-  // assertCloudJobWithinPlan at the cloud entry point, not here. A non-null
-  // request/token limit (set by an admin override) is still honored for display
-  // and as a backstop. Caps apply to the last 30 days, not a single calendar day.
-  let blockedReason: string | null = null
-  if (plan === 'free') {
-    if (limits.dailyRequests != null && requests.exhausted) {
-      blockedReason = `Free plan request limit reached for the last ${eff.days} days (${limits.dailyRequests}). Upgrade to Pro for unlimited usage.`
-    } else if (limits.dailyTokens != null && tokens.exhausted) {
-      blockedReason = `Free plan token limit reached for the last ${eff.days} days (${limits.dailyTokens}). Upgrade to Pro for unlimited usage.`
-    }
-  }
-
+  // These totals include user-owned providers and local inference. They cannot
+  // determine the hosted allowance, which the Eris Cloud gateway enforces.
   return {
     plan,
     planLabel: erisPlanLabel(plan),
@@ -114,8 +102,8 @@ export function getUsageEntitlement(
     requests,
     tokens,
     cloudJobs,
-    overLimit: Boolean(blockedReason),
-    blockedReason,
+    overLimit: false,
+    blockedReason: null,
     upgradeUrl: erisUpgradeUrl(settings.ericServices.apiBase),
     accountUrl: erisAccountUrl(settings.ericServices.apiBase),
     profileSynced: eff.synced,
@@ -134,5 +122,4 @@ export function assertCloudJobWithinPlan(
       `Free plan Cloud Agent limit reached for the last ${ent.window?.days ?? 30} days (${ent.limits.cloudJobsPerDay}). Upgrade to Pro for unlimited Cloud Agents.`
     )
   }
-  if (ent.blockedReason) throw new Error(ent.blockedReason)
 }

@@ -1,0 +1,184 @@
+{
+  "version": 1,
+  "issue": 231,
+  "nodeLlamaCpp": "3.22.1",
+  "evidence": "live-hardware",
+  "model": "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
+  "modelBytes": 4683074336,
+  "host": {
+    "platform": "win32",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i9-14900K",
+    "totalMemoryBytes": 68557799424,
+    "gpu": "vulkan"
+  },
+  "fileCache": "not purged between samples (needs root); the GGUF is likely cached after sample 0",
+  "mmapOn": {
+    "loadMsMedian": 2534,
+    "loadMs": [
+      2520,
+      2534,
+      2569
+    ],
+    "rssMiBMedian": 4407,
+    "freeDeltaMiBMedian": -4340,
+    "availableDeltaMiBMedian": -4333,
+    "fileCacheDeltaMiBMedian": -4,
+    "standbyDeltaMiBMedian": -4177,
+    "gpuLayers": 29
+  },
+  "mmapOff": {
+    "loadMsMedian": 3155,
+    "loadMs": [
+      3106,
+      3155,
+      3169
+    ],
+    "rssMiBMedian": 539,
+    "freeDeltaMiBMedian": -293,
+    "availableDeltaMiBMedian": -293,
+    "fileCacheDeltaMiBMedian": 0,
+    "standbyDeltaMiBMedian": -6,
+    "gpuLayers": 29
+  },
+  "samples": [
+    {
+      "order": 0,
+      "useMmap": true,
+      "loadMs": 2520,
+      "gpuLayers": 29,
+      "gpu": "vulkan",
+      "blocks": 28,
+      "unifiedBytes": 0,
+      "rssBytes": 4622258176,
+      "vramUsedBytes": 6628204544,
+      "before": {
+        "freeBytes": 54819581952,
+        "availableBytes": 54732718080,
+        "fileCacheBytes": 357011456,
+        "standbyBytes": 12024111104
+      },
+      "after": {
+        "freeBytes": 50235338752,
+        "availableBytes": 50093338624,
+        "fileCacheBytes": 356511744,
+        "standbyBytes": 7655063552
+      }
+    },
+    {
+      "order": 1,
+      "useMmap": false,
+      "loadMs": 3106,
+      "gpuLayers": 29,
+      "gpu": "vulkan",
+      "blocks": 28,
+      "unifiedBytes": 0,
+      "rssBytes": 564281344,
+      "vramUsedBytes": 6628204544,
+      "before": {
+        "freeBytes": 54862200832,
+        "availableBytes": 54842327040,
+        "fileCacheBytes": 355155968,
+        "standbyBytes": 12035649536
+      },
+      "after": {
+        "freeBytes": 54623444992,
+        "availableBytes": 54564687872,
+        "fileCacheBytes": 354902016,
+        "standbyBytes": 12028596224
+      }
+    },
+    {
+      "order": 2,
+      "useMmap": false,
+      "loadMs": 3155,
+      "gpuLayers": 29,
+      "gpu": "vulkan",
+      "blocks": 28,
+      "unifiedBytes": 0,
+      "rssBytes": 564813824,
+      "vramUsedBytes": 6628204544,
+      "before": {
+        "freeBytes": 55098843136,
+        "availableBytes": 55046848512,
+        "fileCacheBytes": 355553280,
+        "standbyBytes": 12036620288
+      },
+      "after": {
+        "freeBytes": 54791356416,
+        "availableBytes": 54739841024,
+        "fileCacheBytes": 352796672,
+        "standbyBytes": 12031234048
+      }
+    },
+    {
+      "order": 3,
+      "useMmap": true,
+      "loadMs": 2534,
+      "gpuLayers": 29,
+      "gpu": "vulkan",
+      "blocks": 28,
+      "unifiedBytes": 0,
+      "rssBytes": 4621320192,
+      "vramUsedBytes": 6628204544,
+      "before": {
+        "freeBytes": 55276347392,
+        "availableBytes": 55224963072,
+        "fileCacheBytes": 352890880,
+        "standbyBytes": 12040146944
+      },
+      "after": {
+        "freeBytes": 51303497728,
+        "availableBytes": 51233288192,
+        "fileCacheBytes": 344248320,
+        "standbyBytes": 7659728896
+      }
+    },
+    {
+      "order": 4,
+      "useMmap": true,
+      "loadMs": 2569,
+      "gpuLayers": 29,
+      "gpu": "vulkan",
+      "blocks": 28,
+      "unifiedBytes": 0,
+      "rssBytes": 4620840960,
+      "vramUsedBytes": 6628204544,
+      "before": {
+        "freeBytes": 55838224384,
+        "availableBytes": 55766618112,
+        "fileCacheBytes": 349405184,
+        "standbyBytes": 12033495040
+      },
+      "after": {
+        "freeBytes": 51287568384,
+        "availableBytes": 51223220224,
+        "fileCacheBytes": 344854528,
+        "standbyBytes": 7651762176
+      }
+    },
+    {
+      "order": 5,
+      "useMmap": false,
+      "loadMs": 3169,
+      "gpuLayers": 29,
+      "gpu": "vulkan",
+      "blocks": 28,
+      "unifiedBytes": 0,
+      "rssBytes": 564797440,
+      "vramUsedBytes": 6628204544,
+      "before": {
+        "freeBytes": 55831867392,
+        "availableBytes": 55742844928,
+        "fileCacheBytes": 344072192,
+        "standbyBytes": 12029480960
+      },
+      "after": {
+        "freeBytes": 55415439360,
+        "availableBytes": 55346016256,
+        "fileCacheBytes": 345071616,
+        "standbyBytes": 12023144448
+      }
+    }
+  ]
+}

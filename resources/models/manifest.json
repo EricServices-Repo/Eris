@@ -1,41 +1,5 @@
 {
   "version": 2,
-  "builtinModels": [
-    {
-      "id": "composer-lite",
-      "ref": "builtin:composer-lite",
-      "name": "Composer Lite",
-      "displayName": "Composer Lite (local)",
-      "description": "Runs Qwen2.5-Coder-1.5B-Instruct (Q4_K_M, ~1 GB) on this machine for chat + tools. Heavy jobs use Composer Full on Cloud Agents when signed in.",
-      "family": "Qwen2.5-Coder",
-      "quant": "Q4_K_M",
-      "parameters": "1.5B",
-      "contextWindow": 32768,
-      "filename": "Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf",
-      "downloadUrl": "https://huggingface.co/bartowski/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf",
-      "approxBytes": 986048800,
-      "sha256": "f530705d447660a4336c329981af164b471b60b974b1d808d57e8ec9fe23b239",
-      "role": "composer",
-      "tier": "lite"
-    },
-    {
-      "id": "composer",
-      "ref": "builtin:composer",
-      "name": "Composer",
-      "displayName": "Composer Full (Cloud Agents)",
-      "description": "Qwen2.5-Coder-7B-Instruct (Q4_K_M, ~4.7 GB) for Cloud Agents when signed in \u2014 not required locally. Desktop Eris stays on Composer Lite.",
-      "family": "Qwen2.5-Coder",
-      "quant": "Q4_K_M",
-      "parameters": "7B",
-      "contextWindow": 32768,
-      "filename": "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
-      "downloadUrl": "https://huggingface.co/bartowski/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/main/Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
-      "approxBytes": 4683074336,
-      "sha256": "1664fccab734674a50763490a8c6931b70e3f2f8ec10031b54806d30e5f956b6",
-      "role": "composer",
-      "tier": "full"
-    }
-  ],
   "localModels": [
     {
       "id": "llama32-1b",
@@ -196,6 +160,22 @@
       "approxBytes": 4683074240,
       "sha256": null,
       "sizeLabel": "~4.7 GB"
+    },
+    {
+      "id": "qwen25-coder-1-5b",
+      "ref": "local:qwen25-coder-1-5b",
+      "name": "Qwen2.5 Coder 1.5B",
+      "displayName": "Qwen2.5 Coder 1.5B (local)",
+      "description": "Small code model for local chat and editing.",
+      "family": "Qwen2.5-Coder",
+      "quant": "Q4_K_M",
+      "parameters": "1.5B",
+      "contextWindow": 32768,
+      "filename": "Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf",
+      "downloadUrl": "https://huggingface.co/bartowski/Qwen2.5-Coder-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf",
+      "approxBytes": 986048800,
+      "sha256": "f530705d447660a4336c329981af164b471b60b974b1d808d57e8ec9fe23b239",
+      "sizeLabel": "~1 GB"
     },
     {
       "id": "qwen25-coder-7b",

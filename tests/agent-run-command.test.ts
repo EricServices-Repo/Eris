@@ -108,17 +108,19 @@ describe('#503 run turns', () => {
 
   it('#506: runs a narrated fenced tool call and never posts its JSON', async () => {
     setWorkspaceTrusted(ws, true)
+    const inspect = process.platform === 'win32' ? 'type hello.html' : 'cat hello.html'
     const goal = 'Create hello.html with a heading "Hello" and a button.'
     state.script.push(
       call('write_file', { path: 'hello.html', content: '<h1>Hello</h1>\n<button>Click</button>\n' }),
-      'I created hello.html with the heading and the button. Next, I will run a cat command to verify.\n\n```json\n{"name":"run","arguments":{"command":"cat hello.html"}}\n```',
-      'I created hello.html with an <h1>Hello</h1> heading and a button, and checked the file with cat.'
+      'I created hello.html with the heading and the button. Next, I will run a command to verify.\n\n```json\n{"name":"run","arguments":{"command":"' + inspect + '"}}\n```',
+      'I created hello.html with an <h1>Hello</h1> heading and a button, and ran the command.'
     )
     const turnPlan = { ...plan(), intent: 'edit' as const }
     turnPlan.task = createTaskContract({ workspacePath: ws, text: goal, plan: turnPlan })
     const events: Array<Record<string, unknown>> = []
     for await (const event of runAgentWithWorkspaceTools({
       workspacePath: ws, settings: getDefaults(), model: 'builtin:composer-lite',
+      approveCommand: async (_kind, command) => command === inspect,
       messages: [{ role: 'user', content: goal }], temperature: 0, getSecret: () => null,
       mode: 'agent', turnPlan, mcp: 'off'
     }))

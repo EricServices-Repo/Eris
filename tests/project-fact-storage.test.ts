@@ -131,6 +131,16 @@ describe('project fact storage (#328)', () => {
     expect(fs.readFileSync(file, 'utf8')).toBe(content)
   })
 
+  it('refuses invalid UTF-8 inside otherwise valid JSON without replacing the original', () => {
+    promote('sample')
+    const bytes = fs.readFileSync(file)
+    bytes[bytes.indexOf('sample')] = 0xff
+    fs.writeFileSync(file, bytes)
+    expect(activeProjectFacts('w')).toEqual([])
+    expect(() => promote('Another')).toThrow(/UTF-8/)
+    expect(fs.readFileSync(file)).toEqual(bytes)
+  })
+
   it('does not decode an oversized file', () => {
     promote('A real fact')
     fs.appendFileSync(file, ' '.repeat(PROJECT_FACTS_MAX_FILE_BYTES))

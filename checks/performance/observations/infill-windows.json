@@ -1,0 +1,146 @@
+{
+  "stage": "Local GGUF worker. Synthetic JS gaps after editor trimming. No execution.",
+  "version": "0.7.16",
+  "source": "f0f995b2a5728f29f9d13a2d69b4a2fb6096f9e7",
+  "workerDigest": "17cce0887fcdbee83bad892a46aefd26e9dcb113460eabe0296ab82d34fc4678",
+  "platform": "win32",
+  "model": "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
+  "load": {
+    "text": "",
+    "durationMs": 4198,
+    "physicalLoad": true,
+    "gpu": "vulkan"
+  },
+  "runs": [
+    {
+      "prefix": "function add(a, b) {\n  return a ",
+      "suffix": ";\n}",
+      "expected": "+ b",
+      "text": "+ b",
+      "firstTextMs": 74,
+      "durationMs": 118,
+      "termination": {
+        "reason": "eos",
+        "maxOutputTokens": 96,
+        "outputTokens": 2,
+        "outputTokenSource": "measured",
+        "firstTextMs": 73,
+        "promptTokens": 16,
+        "contextTokens": 8192
+      },
+      "insertion": "+ b",
+      "exact": true,
+      "parses": true
+    },
+    {
+      "prefix": "function square(x) {\n  return x ",
+      "suffix": ";\n}",
+      "expected": "* x",
+      "text": "* x",
+      "firstTextMs": 67,
+      "durationMs": 105,
+      "termination": {
+        "reason": "eos",
+        "maxOutputTokens": 96,
+        "outputTokens": 2,
+        "outputTokenSource": "measured",
+        "firstTextMs": 67,
+        "promptTokens": 14,
+        "contextTokens": 8192
+      },
+      "insertion": "* x",
+      "exact": true,
+      "parses": true
+    },
+    {
+      "prefix": "function isEven(n) {\n  return n % 2 ",
+      "suffix": ";\n}",
+      "expected": "=== 0",
+      "text": "=== 0",
+      "firstTextMs": 54,
+      "durationMs": 110,
+      "termination": {
+        "reason": "eos",
+        "maxOutputTokens": 96,
+        "outputTokens": 3,
+        "outputTokenSource": "measured",
+        "firstTextMs": 54,
+        "promptTokens": 18,
+        "contextTokens": 8192
+      },
+      "insertion": "=== 0",
+      "exact": true,
+      "parses": true
+    },
+    {
+      "prefix": "function first(items) {\n  return items[",
+      "suffix": "];\n}",
+      "expected": "0",
+      "text": "0",
+      "firstTextMs": 53,
+      "durationMs": 73,
+      "termination": {
+        "reason": "eos",
+        "maxOutputTokens": 96,
+        "outputTokens": 1,
+        "outputTokenSource": "measured",
+        "firstTextMs": 53,
+        "promptTokens": 14,
+        "contextTokens": 8192
+      },
+      "insertion": "0",
+      "exact": true,
+      "parses": true
+    },
+    {
+      "prefix": "function last(items) {\n  return items[items.length ",
+      "suffix": "];\n}",
+      "expected": "- 1",
+      "text": "- 1",
+      "firstTextMs": 52,
+      "durationMs": 108,
+      "termination": {
+        "reason": "eos",
+        "maxOutputTokens": 96,
+        "outputTokens": 3,
+        "outputTokenSource": "measured",
+        "firstTextMs": 52,
+        "promptTokens": 17,
+        "contextTokens": 8192
+      },
+      "insertion": "- 1",
+      "exact": true,
+      "parses": true
+    },
+    {
+      "prefix": "const pair = [1, ",
+      "suffix": "];\nconsole.log(pair[1] === 2);",
+      "expected": "2",
+      "text": "2",
+      "firstTextMs": 55,
+      "durationMs": 74,
+      "termination": {
+        "reason": "eos",
+        "maxOutputTokens": 96,
+        "outputTokens": 1,
+        "outputTokenSource": "measured",
+        "firstTextMs": 54,
+        "promptTokens": 21,
+        "contextTokens": 8192
+      },
+      "insertion": "2",
+      "exact": true,
+      "parses": true
+    }
+  ],
+  "durationMs": {
+    "p50": 105,
+    "p95": 118
+  },
+  "firstTextMs": {
+    "p50": 54,
+    "p95": 74
+  },
+  "exact": 6,
+  "parses": 6
+}

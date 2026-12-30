@@ -88,7 +88,6 @@ export function buildMenu(): void {
         {
           label: 'Stop Generation',
           click: () => {
-            appState.chatAbort?.abort()
             appState.mainWindow?.webContents.send('menu:stop-chat')
           }
         }

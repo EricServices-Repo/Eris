@@ -1,3 +1,4 @@
+import { displayModelRef } from './legacy-model-ref'
 import type { BackgroundJob } from './background-agents'
 import {
   AGENT_HANDOFF_CHARS,
@@ -18,9 +19,9 @@ export function formatBackgroundJobDetail(job: BackgroundJob, diff: string): str
     job.routeReason || '',
     job.liveStatus ? `status: ${job.liveStatus}` : '',
     job.toolsModel || job.model
-      ? `model: ${(job.toolsModel || job.model || '').replace(/^builtin:/, '')}${
+      ? `model: ${displayModelRef((job.toolsModel || job.model || ''))}${
           job.chatModel && job.toolsModel && job.chatModel !== job.toolsModel
-            ? ` (chat ${job.chatModel.replace(/^builtin:/, '')})`
+            ? ` (chat ${displayModelRef(job.chatModel)})`
             : ''
         }`
       : '',
@@ -36,7 +37,7 @@ export function formatBackgroundJobDetail(job: BackgroundJob, diff: string): str
     lines.push('Route history')
     for (const step of history.slice(-8)) {
       lines.push(
-        `  [${step.kind}] ${step.agentName || step.agentId} · ${step.model.replace(/^builtin:/, '')} — ${step.reason.slice(0, 100)}`
+        `  [${step.kind}] ${step.agentName || step.agentId} · ${displayModelRef(step.model)} — ${step.reason.slice(0, 100)}`
       )
     }
     lines.push('')

@@ -1,6 +1,6 @@
 # Provider model qualification
 
-Run the scripted provider setup matrix with `npx vitest run tests/model-switching.test.ts`. The agents qualification profile includes it. The fixture checks admission, resolved selection, child inheritance, bounded recovery and a real agent loop with scripted transport. It uses no provider credentials.
+Run the scripted provider setup matrix with `npx vitest run tests/model-switching.test.ts`. The agents qualification profile includes it. The six setups check foreground and background planning, helper destinations, resolved selection, child inheritance, bounded recovery and a real agent loop with scripted transport. Composer Lite background requests retain Auto-local. Without a local destination they fail before worktree creation. It uses no provider credentials.
 
 ## Live acceptance
 

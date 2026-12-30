@@ -138,7 +138,7 @@ describe('protected mutation paths (#306 IW-03)', () => {
     mkdirSync(join(root, 'src', 'lib'), { recursive: true })
     writeFileSync(join(root, 'src', 'lib', 'a.ts'), 'export {}\n')
     // A link to the repository moves as a link; it carries no metadata with it.
-    symlinkSync(join(root, '.git'), join(root, 'src', 'git-link'))
+    symlinkSync(join(root, '.git'), join(root, 'src', 'git-link'), process.platform === 'win32' ? 'junction' : 'dir')
     expect(executeTool(root, call('rename_path', { path: 'src', to: 'source' })).ok).toBe(true)
     expect(existsSync(join(root, 'source', 'lib', 'a.ts'))).toBe(true)
     expect(executeTool(root, call('rename_path', { path: 'app.ts', to: 'main.ts' })).ok).toBe(true)
@@ -194,8 +194,8 @@ describe('mkdir through a symlinked ancestor (#333)', () => {
     'refuses %s when the link points at Git metadata or Eris state',
     (path) => {
       const root = fixture()
-      symlinkSync('.git', join(root, 'gitlink'))
-      symlinkSync('.eris', join(root, 'stateLink'))
+      symlinkSync(join(root, '.git'), join(root, 'gitlink'), process.platform === 'win32' ? 'junction' : 'dir')
+      symlinkSync(join(root, '.eris'), join(root, 'stateLink'), process.platform === 'win32' ? 'junction' : 'dir')
       const result = executeTool(root, call('mkdir', { path }))
       expect(result.ok).toBe(false)
       expect(result.detail).toMatch(/Git metadata|Eris workspace state/)
@@ -208,7 +208,7 @@ describe('mkdir through a symlinked ancestor (#333)', () => {
   it('still creates folders through a link to an ordinary project folder', () => {
     const root = fixture()
     mkdirSync(join(root, 'src'))
-    symlinkSync('src', join(root, 'srcLink'))
+    symlinkSync(join(root, 'src'), join(root, 'srcLink'), process.platform === 'win32' ? 'junction' : 'dir')
     expect(executeTool(root, call('mkdir', { path: 'srcLink/lib' })).ok).toBe(true)
     expect(existsSync(join(root, 'src', 'lib'))).toBe(true)
   })

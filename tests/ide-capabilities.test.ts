@@ -1,4 +1,4 @@
-import { completionWindow } from '../src/shared/inline-completion'
+import { typedRemainder, infillStops, completionInsertion, completionWindow } from '../src/shared/inline-completion'
 import * as settingsService from '../electron/main/services/settings'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'fs'
@@ -289,4 +289,27 @@ it('limits inline completion IPC to the cursor window', () => {
   expect(completionWindow(50_000, 120_000)).toEqual({ start: 47_600, end: 50_800 })
   expect(completionWindow(0, 500)).toEqual({ start: 0, end: 500 })
   expect(completionWindow(500, 500)).toEqual({ start: 0, end: 500 })
+})
+
+it('keeps indentation and trims repeated suffixes for inline suggestions', () => {
+  expect(completionInsertion('  cursorPosition()', ')')).toBe('  cursorPosition(')
+  expect(completionInsertion('  return value\n}', '\r\n}\r\n')).toBe('  return value')
+  expect(completionInsertion(');', ');')).toBe('')
+  expect(completionInsertion('data', 'and')).toBe('data')
+  expect(completionInsertion('cursorIndex', '')).toBe('cursorIndex')
+  expect(completionInsertion('⟨cursor⟩value', ';')).toBe('value')
+})
+
+it('stops at a repeated suffix line without cutting individual nested delimiters', () => {
+  expect(infillStops('];\r\n}')).toEqual(['];\n', '];\r\n'])
+  expect(infillStops('\n}')).toEqual([])
+  expect(infillStops('   ')).toEqual([])
+})
+
+it('reuses a typed prefix only in matching file, model and suffix context', () => {
+  const old = { offset: 2400, prefix: 'x'.repeat(2400), suffix: ';', text: 'abc', path: 'p', language: 'ts', modelRef: 'local:a' }
+  const current = { ...old, offset: 2401, prefix: old.prefix.slice(1) + 'a' }
+  expect(typedRemainder(old, current)).toBe('bc')
+  for (const change of [{ suffix: ')' }, { path: 'q' }, { prefix: 'a' }, { modelRef: 'auto' }, { offset: 2400 }])
+    expect(typedRemainder(old, { ...current, ...change })).toBeUndefined()
 })

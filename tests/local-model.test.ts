@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'fs'
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'fs'
+import { tmpdir } from 'os'
+import { legacyFiles, trashLegacyFile } from '../electron/main/services/legacy-model-files'
 import { join } from 'path'
 import {
   findLocalEntry,
@@ -58,4 +60,29 @@ describe('local models catalog', () => {
     // Not downloaded in CI — resolveExact should be null
     expect(resolveExactLocalRef('local:qwen3-8b')).toBeNull()
   })
+})
+
+it('limits retired model cleanup to confirmed, unchanged files in the owned directory', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'eris-legacy-'))
+  const name = 'Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf'
+  const path = join(dir, name)
+  const removed: string[] = []
+  const trash = async (file: string) => { removed.push(file) }
+  try {
+    writeFileSync(path, 'test')
+    writeFileSync(join(dir, 'other.gguf'), 'user')
+    expect(legacyFiles(dir)).toEqual([{ name, bytes: 4 }])
+    await trashLegacyFile(dir, '../' + name, async () => true, trash)
+    await trashLegacyFile(dir, 'other.gguf', async () => true, trash)
+    await trashLegacyFile(dir, name, async () => false, trash)
+    await expect(trashLegacyFile(dir, name, async () => {
+      writeFileSync(path, 'changed')
+      return true
+    }, trash)).rejects.toThrow('changed')
+    expect(removed).toEqual([])
+    await trashLegacyFile(dir, name, async () => true, trash)
+    expect(removed).toEqual([path])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

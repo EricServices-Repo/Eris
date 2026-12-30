@@ -7,7 +7,7 @@ type Props = {
   hasReadyModel?: boolean
   onOpenModels?: () => void
   onOpenPath?: (path: string) => void
-  onOpenChat?: () => void
+  onOpenChat?: (id?: string) => void
 }
 
 function isCloud(job: BackgroundJob): boolean {
@@ -128,7 +128,7 @@ export function AgentsInboxPanel({
         </button>
       </header>
 
-      <ChatAgentActivity />
+      <ChatAgentActivity onOpen={onOpenChat} />
       <div className="agent-section-heading">
         <h3>Background work</h3>
         <select

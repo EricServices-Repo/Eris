@@ -3,7 +3,6 @@ import { createHash } from 'crypto'
 import { statSync } from 'fs'
 import type { AppSettings } from '../../../src/shared/settings-schema'
 import { findLocalEntry, localModelFilePath } from './local-model'
-import { findBuiltinEntry, localModelPath } from './builtin-model'
 import { resolveConnectionForModel } from './model-catalog'
 import { toolProtocolFor } from './tool-protocol'
 
@@ -11,13 +10,11 @@ export const ROUTING_EVIDENCE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
 /** No prompt content or credentials. A file replacement or endpoint/protocol change invalidates scores. */
 export function routingEvidenceKey(settings: AppSettings, model: string): string {
   let identity: unknown
-  if (/^(local:|builtin:)/.test(model)) {
-    const local = model.startsWith('local:') ? findLocalEntry(model) : null
-    const builtin = model.startsWith('builtin:') ? findBuiltinEntry(model) : null
-    const entry = local || builtin
+  if (model.startsWith('local:')) {
+    const entry = findLocalEntry(model)
     let file: unknown = null
     try {
-      const path = local ? localModelFilePath(local) : builtin ? localModelPath(builtin) : ''
+      const path = entry ? localModelFilePath(entry) : ''
       const stat = statSync(path)
       file = [stat.size, stat.mtimeMs]
     } catch {

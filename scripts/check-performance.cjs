@@ -22,7 +22,7 @@ void app.whenReady().then(async () => {
     show: false,
     width: 1100,
     height: 1000,
-    webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false }
+    webPreferences: { offscreen: process.platform === 'win32', sandbox: true, contextIsolation: true, backgroundThrottling: false }
   })
   try {
     await window.loadFile(path.resolve('.eris/cache/client-check/performance.html'))
@@ -37,6 +37,7 @@ void app.whenReady().then(async () => {
     }
     const report = {
       version: 1,
+      rendering: process.platform === 'win32' ? 'offscreen' : 'hidden',
       createdAt: new Date().toISOString(),
       gitSha,
       sourceDigests: Object.fromEntries(

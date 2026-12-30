@@ -64,8 +64,8 @@ describe('symlink escapes', () => {
   beforeAll(() => {
     outside = realpathSync(mkdtempSync(join(tmpdir(), 'eris-outside-')))
     mkdirSync(join(root, 'real'), { recursive: true })
-    symlinkSync(outside, join(root, 'escape'))
-    symlinkSync(join(root, 'real'), join(root, 'inner-link'))
+    symlinkSync(outside, join(root, 'escape'), process.platform === 'win32' ? 'junction' : 'dir')
+    symlinkSync(join(root, 'real'), join(root, 'inner-link'), process.platform === 'win32' ? 'junction' : 'dir')
   })
 
   it('rejects paths that leave the workspace through a symlink', () => {

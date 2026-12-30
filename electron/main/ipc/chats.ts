@@ -18,6 +18,7 @@ import { userDataRoot } from '../services/paths'
 import type { ContextHeader } from '../../../src/shared/context-memory'
 import { z } from 'zod'
 import {
+  lastMemoryProcessSample,
   inspectConversationMemory,
   warmConversationMemory,
   saveMemoryControls,
@@ -151,6 +152,7 @@ export function registerChatsIpc(): void {
       config: profile.contextMemory,
       projectMemory: profile.projectMemory,
       effectivePolicy: getResolvedSettings(root).agent.contextMemory,
+      memoryProcess: lastMemoryProcessSample(),
       cache: contextMemoryStore.usage(activeThreadId ? memoryKey(root, activeThreadId) : undefined),
       rendererHistoryBytes: contextMemoryStore.rendererHistoryBytes,
       process: { rss, heapUsed },

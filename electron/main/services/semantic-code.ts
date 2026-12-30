@@ -1,0 +1,44 @@
+import { lstat, readFile } from 'node:fs/promises'
+import { codeChunks, type CodeChunk } from './code-chunker'
+import type { ScoreDocuments } from './cpu-search'
+import { resolveInWorkspace } from './workspace-fs'
+import { invalidateWorkspaceIgnoreCache, shouldSkipWorkspacePath } from './workspace-ignore'
+
+async function readChunks(root: string, path: string) {
+  if (shouldSkipWorkspacePath(root, path) || !/\.(?:[cm]?[jt]sx?|py|go|rs|css|html|java|kt|php|swift|sh|sql)$/i.test(path))
+    return []
+  try {
+    const file = resolveInWorkspace(root, path)
+    const stat = await lstat(file)
+    if (!stat.isFile() || stat.size > 512 * 1024) return []
+    return codeChunks(await readFile(file, 'utf8'), 24)
+  } catch { return [] }
+}
+
+/** A bounded, local rerank. Revalidate source text and ignore policy after the worker yields. */
+export async function semanticCode(
+  root: string, paths: string[], query: string, score: ScoreDocuments, signal?: AbortSignal
+) {
+  const chunks: Array<CodeChunk & { path: string }> = []
+  invalidateWorkspaceIgnoreCache(root)
+  for (const path of paths.slice(0, 48)) {
+    signal?.throwIfAborted()
+    for (const chunk of (await readChunks(root, path)).slice(0, 6)) chunks.push({ path, ...chunk })
+    if (chunks.length >= 96) break
+  }
+  chunks.length = Math.min(96, chunks.length)
+  const scores = await score(query, chunks.map((chunk) => chunk.path.slice(-30) + '\n' + chunk.text), signal)
+  signal?.throwIfAborted()
+  if (!scores || scores.length !== chunks.length) return []
+  invalidateWorkspaceIgnoreCache(root)
+  const best = new Map<string, typeof chunks[number]>()
+  for (const { chunk, similarity } of chunks.map((chunk, i) => ({ chunk, similarity: scores[i]! }))
+    .filter((hit) => hit.similarity >= 0.5).sort((a, b) => b.similarity - a.similarity)) {
+    if (best.has(chunk.path)) continue
+    const current = await readChunks(root, chunk.path)
+    if (current.some((item) => item.startLine === chunk.startLine && item.hash === chunk.hash))
+      best.set(chunk.path, chunk)
+    if (best.size >= 8) break
+  }
+  return [...best.values()]
+}

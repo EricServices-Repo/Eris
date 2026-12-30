@@ -1,3 +1,4 @@
+import { displayModelRef } from '@/shared/legacy-model-ref'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type {
   DebugCaseResult,
@@ -136,7 +137,7 @@ export function DiagnosticsSection({ models, defaultModel, busy }: Props) {
     setError(null)
     if (mode === 'real-model') {
       const ok = window.confirm(
-        `Run ${selected.length} curated diagnostics prompts against ${model.replace(/^builtin:/, '')}?\n\n` +
+        `Run ${selected.length} curated diagnostics prompts against ${displayModelRef(model)}?\n\n` +
           'This makes real model calls. Only built-in prompts and a disposable fixture project are sent; ' +
           'your open project is never read or written. Commands, web, and MCP tools stay disabled.'
       )
@@ -221,7 +222,7 @@ export function DiagnosticsSection({ models, defaultModel, busy }: Props) {
                 .filter(Boolean)
                 .map((item) => (
                   <option key={item} value={item}>
-                    {item.replace(/^builtin:/, '')}
+                    {displayModelRef(item)}
                   </option>
                 ))}
             </select>
@@ -373,7 +374,7 @@ export function DiagnosticsSection({ models, defaultModel, busy }: Props) {
             <span className="hint">
               {summary.passed} passed · {summary.failed} failed · {summary.timedOut} timed out ·{' '}
               {summary.cancelled} cancelled · {summary.errored} errors · {summary.completed}/
-              {summary.planned} run · model {summary.model.ref.replace(/^builtin:/, '')}
+              {summary.planned} run · model {displayModelRef(summary.model.ref)}
               {summary.replayOf ? ` · replay of ${summary.replayOf}` : ''}
             </span>
           </div>

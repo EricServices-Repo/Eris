@@ -7255,6 +7255,16 @@ button:disabled {
   padding: 0 0 5px;
 }
 
+.composer-policy {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 3px 12px;
+  padding: 2px 0 6px;
+  font-size: 11px;
+  color: var(--text-muted, inherit);
+}
+
 .composer-controls {
   display: flex;
   align-items: center;
@@ -7897,3 +7907,10 @@ button:disabled {
     animation: none;
   }
 }
+
+.agent-session { padding: 8px 0; overflow-wrap: anywhere; }
+.agent-session + .agent-session { border-top: 1px solid var(--border); }
+.agent-session .agent-section-heading { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+.eris-rename-target { text-decoration: underline dotted; }
+.eris-rename-hint { color: var(--vscode-editorGhostText-foreground, #8594ad); font-style: italic; }

@@ -243,8 +243,8 @@ export async function* runCloudAgentInline(options: {
   if (cloudWarming) {
     const detail =
       health?.localModel?.status === 'downloading'
-        ? 'Composer Full downloading on cloud…'
-        : 'Composer Full warming on cloud…'
+        ? 'Cloud model downloading…'
+        : 'Cloud model warming…'
     yield { type: 'status', text: detail }
     yield { type: 'thinking', text: `— ${detail}\n` }
   }
@@ -286,7 +286,7 @@ export async function* runCloudAgentInline(options: {
 
   const state = {
     lastThinking: '',
-    lastLive: cloudWarming ? 'Composer Full warming on cloud…' : '',
+    lastLive: cloudWarming ? 'Cloud model warming…' : '',
     lastAnswer: '',
     seenTools: new Map<string, string>()
   }
@@ -297,7 +297,7 @@ export async function* runCloudAgentInline(options: {
     !current.liveStatus &&
     (current.status === 'queued' || current.status === 'running')
   ) {
-    yield { type: 'status', text: 'Composer Full warming on cloud…' }
+    yield { type: 'status', text: 'Cloud model warming…' }
   }
 
   try {

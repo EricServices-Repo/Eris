@@ -1,7 +1,19 @@
 # Code signing Eris releases
 
-CI (`.github/workflows/release.yml`) signs installers when the secrets below are present.
-Without them, builds succeed **unsigned** (fine for local testing; not for production auto-update).
+Production publication waits for both platform builds and fails on missing signing inputs.
+Use the protected `production-signing` GitHub environment with required reviewers and tag restrictions.
+Store signing secrets there. Set its `WINDOWS_SIGNER_THUMBPRINT` variable to the signing
+certificate's 40 hexadecimal thumbprint characters without spaces. Keep certificate
+material out of logs and the repository. Before expiry, validate the replacement on a
+private build, rotate the certificate, password and pin together, and confirm the Apple
+team still matches. Revoke compromised credentials and suspend releases during rotation.
+
+Local development packages (including unsigned builds) must stay outside production feeds.
+CI checks both installers for Authenticode validity, signer and timestamp. It checks the
+app inside each Mac ZIP and mounted DMG for Developer ID, team, hardened runtime,
+entitlements, timestamp, stapling and Gatekeeper acceptance. Before rollout, download
+the quarantined Mac artifacts on a clean machine and install and launch on Windows as a
+standard user. Record build hashes, OS, prompts and outcomes in the release evidence.
 
 ## Windows (Authenticode)
 

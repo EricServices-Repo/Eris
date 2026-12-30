@@ -157,7 +157,7 @@ describe('image generation architecture', () => {
     const asset = await generateImage({ request, settings: defaults(), getSecret: () => 'test' })
     await expect(saveImageToWorkspace(workspace, asset.id, '../escape.png')).rejects.toThrow()
     const outside = mkdtempSync(join(tmpdir(), 'eris-images-outside-'))
-    symlinkSync(outside, join(workspace, 'external'))
+    symlinkSync(outside, join(workspace, 'external'), process.platform === 'win32' ? 'junction' : 'dir')
     await expect(saveImageToWorkspace(workspace, asset.id, 'external/escape.png')).rejects.toThrow()
     writeFileSync(join(workspace, 'existing.png'), 'original')
     await expect(saveImageToWorkspace(workspace, asset.id, 'existing.png')).rejects.toThrow()

@@ -28,6 +28,22 @@ const plan = (intent: TurnPlan['intent'] = 'edit'): TurnPlan => ({
 })
 
 describe('reference-first file requests', () => {
+  it('requires explicit continuation and unchanged targets after stop and reload', () => {
+    const root = workspace()
+    const first = createTaskContract({ workspacePath: root, text: 'Create auth.ts, search.ts and confirm.ts', plan: plan() })
+    writeFileSync(join(root, 'auth.ts'), 'done')
+    const priorTask = parsePersistedTask(JSON.parse(JSON.stringify(completeChatTurnTask(first, {
+      answer: 'Stopped', changedFiles: ['auth.ts'], terminal: 'stopped'
+    }))))
+    const resume = () => createTaskContract({ workspacePath: root, text: 'Continue the remaining files.', plan: plan(), priorTask })
+    expect(resume().requested?.targetFiles).toEqual(['search.ts', 'confirm.ts'])
+    expect(priorTask.result?.terminal).toBe('stopped')
+    writeFileSync(join(root, 'search.ts'), 'external change')
+    expect(resume().authority.edit).toBe(false)
+    rmSync(join(root, 'search.ts'))
+    writeFileSync(join(root, 'auth.ts'), 'edited externally')
+    expect(resume().requested?.state).toBe('needs-reference')
+  })
   it('resumes only the missing file from an incomplete three-file task', () => {
     const root = workspace()
     const previous = createTaskContract({ workspacePath: root, text: 'Create auth.ts, search.ts and confirm.ts', plan: plan() })

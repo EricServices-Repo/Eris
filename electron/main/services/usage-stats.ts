@@ -1,3 +1,4 @@
+import { isLegacyModelRef } from '../../../src/shared/legacy-model-ref'
 import type { UsageDestination } from '../../../src/shared/api'
 import { join } from 'path'
 import { atomicEvidenceJson, readEvidence } from './evidence-records'
@@ -140,7 +141,7 @@ export function classifyModel(
   model: string,
   provider?: string | null
 ): { kind: ModelUsageKind; provider: string } {
-  if (model.startsWith('builtin:')) {
+  if (isLegacyModelRef(model)) {
     return { kind: 'builtin', provider: 'builtin' }
   }
   const p = (provider || 'custom').trim() || 'custom'

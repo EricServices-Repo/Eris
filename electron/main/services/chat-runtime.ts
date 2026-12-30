@@ -1,3 +1,4 @@
+import { isLegacyModelRef } from '../../../src/shared/legacy-model-ref'
 import { usesModelMaximum } from '../../../src/shared/model-capability-profile'
 import { recordNativeLatency } from './model-latency'
 import { modelStreamWithAbort } from './task-deadline'
@@ -17,7 +18,6 @@ import type { AppSettings, ReasoningLevel } from '../../../src/shared/settings-s
 import {
   isNativeGgufRef,
   releaseLocalChatSession,
-  resolveExactBuiltinRef,
   streamBuiltinChat
 } from './builtin-model'
 import { reportContextDispatch, reportContextUsage } from './context-dispatch'
@@ -75,6 +75,7 @@ export type StreamModelChatOptions = {
   builtinJsonSchema?: Record<string, unknown>
   /** Reuse local GGUF KV / chat session across agent steps. */
   sessionKey?: string
+  infill?: { prefix: string; suffix: string }
   /** Which pipeline stage asked; lets diagnostics adapters answer each stage separately. */
   purpose?: ModelPurpose
   /** Called once when the provider reports how generation ended. */
@@ -183,6 +184,9 @@ export async function* streamModelChat(
 
 /** false when the model's connection turned reasoning display off (#573). */
 export function reasoningShown(settings: AppSettings, model: string): boolean {
+  // Preserve display preferences for historical replies without routing retired models.
+  if (isLegacyModelRef(model))
+    return settings.models.connections.find((c) => c.type === 'builtin')?.reasoning?.show !== false
   return resolveConnectionForModel(settings, model)?.reasoning?.show !== false
 }
 
@@ -244,7 +248,7 @@ export async function* streamProviderChat(
     const { chooseExecutionModel } = await import('./auto-model-policy')
     model = (await chooseExecutionModel(options.settings, 'answer', model)).model
   }
-  if (!model || model.startsWith('builtin:')) throw new Error('Select a downloaded model or connect a provider in Settings → Models.')
+  if (!model || isLegacyModelRef(model)) throw new Error('Select a downloaded model or connect a provider in Settings → Models.')
   for (const message of options.messages) {
     const task = (message as ModelMessage).contextBundle?.referenceTask
     if (task) await assertTaskReferences(task, options.settings, model)
@@ -427,14 +431,7 @@ export async function* streamProviderChat(
         model = ready
         provider = 'local'
       } else {
-        const ready = resolveExactBuiltinRef(model)
-        if (!ready) {
-          throw new Error(
-            `Built-in model “${model}” is not ready. Open Settings → Models and download it.`
-          )
-        }
-        model = ready
-        provider = 'builtin'
+        throw new Error('Select a downloaded local model in Settings → Models.')
       }
       destination = 'local'
       phase('loading', 'Waiting for local resources and model readiness')
@@ -533,6 +530,7 @@ export async function* streamProviderChat(
         signal: options.signal,
         jsonSchema: options.builtinJsonSchema,
         sessionKey: options.sessionKey,
+        infill: options.infill,
         onTermination: (termination) => {
           reportedPrompt = termination.promptTokens ?? null
           reportedCompletion = termination.outputTokens ?? null

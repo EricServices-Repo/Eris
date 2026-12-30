@@ -108,7 +108,7 @@ describe('journaled file publication', () => {
   })
   it('rejects dangling symlinks and irreversible nonempty directory deletion', () => {
     const root = fixture()
-    fs.symlinkSync(join(root, 'missing'), join(root, 'alias'))
+    fs.symlinkSync(join(root, 'missing'), join(root, 'alias'), process.platform === 'win32' ? 'junction' : 'dir')
     expect(() => publishWorkspaceText(root, 'alias', 'agent')).toThrow(/Symlink/)
     fs.mkdirSync(join(root, 'folder'))
     fs.writeFileSync(join(root, 'folder/user.ts'), 'retain')

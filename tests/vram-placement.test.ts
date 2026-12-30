@@ -6,6 +6,7 @@ import {
   allocationFacts,
   cpuOnlyOptions,
   createContextWithVramFallback,
+  fullOffloadMmap,
   fullOffloadOptions,
   modelLoadOptions,
   placeModel
@@ -246,4 +247,25 @@ describe('native long-window safety', () => {
     expect(result.placement.allowedSpill).toBe(false)
     expect(hardware.loads.every((load) => load.gpuLayers === 'max')).toBe(true)
   })
+})
+
+it('limits the measured mmap policy to fully offloaded dedicated Windows Vulkan', async () => {
+  const runtime = {
+    gpu: 'vulkan',
+    getVramState: vi.fn(async () => ({ total: 8192, unifiedSize: 0 }))
+  }
+  expect(await fullOffloadMmap(runtime, 'linux')).toBe('auto')
+  expect(await fullOffloadMmap({ ...runtime, gpu: 'metal' }, 'darwin')).toBe('auto')
+  expect(await fullOffloadMmap({ ...runtime, gpu: 'cuda' }, 'win32')).toBe('auto')
+  expect(runtime.getVramState).not.toHaveBeenCalled()
+  runtime.getVramState.mockRejectedValueOnce(new Error('unavailable'))
+  expect(await fullOffloadMmap(runtime, 'win32')).toBe('auto')
+  runtime.getVramState.mockResolvedValueOnce({ total: 8192, unifiedSize: 4096 })
+  expect(await fullOffloadMmap(runtime, 'win32')).toBe('auto')
+  const offloadMmap = await fullOffloadMmap(runtime, 'win32')
+  const hardware = device({ allLayersFit: false })
+  await place(hardware, { offloadMmap })
+  expect(hardware.loads[0]).toMatchObject({ gpuLayers: 'max', useMmap: false })
+  expect(hardware.loads[1]).toMatchObject({ useMmap: 'auto' })
+  expect(cpuOnlyOptions('m').useMmap).toBe('auto')
 })

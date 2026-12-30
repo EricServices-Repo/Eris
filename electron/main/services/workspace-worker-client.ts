@@ -1,7 +1,7 @@
 import { acquireInferenceLease } from './inference-governor'
 import { Worker } from 'worker_threads'
 import { join } from 'path'
-import { app } from 'electron'
+import { app, utilityProcess } from 'electron'
 import type { WorkspaceRequest, WorkspaceReply, WorkspaceResult } from './workspace-worker-protocol'
 
 type Lane = 'io' | 'index' | 'chat' | 'context'
@@ -10,7 +10,53 @@ type Pending = {
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout>
 }
-const lanes = new Map<Lane, { worker: Worker; pending: Map<number, Pending> }>()
+type Channel = {
+  postMessage(message: unknown): void
+  listen(reply: (value: WorkspaceReply) => void, fail: (error: Error) => void): void
+  ref(): void
+  unref(): void
+  terminate(): Promise<number>
+}
+
+/** Context archive and journal lookups run outside the main process. Keep other lanes independent. */
+function openLane(lane: Lane): Channel {
+  const script = join(__dirname, 'workspace-worker.js')
+  const env = {
+    ...process.env,
+    ERIS_RESOURCES_PATH: process.resourcesPath,
+    ERIS_APP_PATH: app.getAppPath()
+  }
+  const exitError = (code: number) => new Error('Workspace ' + lane + ' worker exited (' + code + ')')
+  if (lane !== 'context' || process.type !== 'browser') {
+    const worker = new Worker(script, { env })
+    return {
+      postMessage: (message) => worker.postMessage(message),
+      listen(reply, fail) {
+        worker.on('message', reply)
+        worker.on('error', fail)
+        worker.on('exit', (code) => fail(exitError(code)))
+      },
+      ref: () => worker.ref(),
+      unref: () => worker.unref(),
+      terminate: () => worker.terminate()
+    }
+  }
+  const child = utilityProcess.fork(script, [], { serviceName: 'Eris context memory', env })
+  const channel: Channel = {
+    postMessage: (message: unknown) => child.postMessage(message),
+    listen(reply, fail) {
+      child.on('message', reply)
+      child.on('exit', (code) => fail(exitError(code)))
+      child.on('error', (type, location) => fail(new Error(type + ' at ' + location)))
+    },
+    ref: () => {},
+    unref: () => {},
+    terminate: async () => { child.kill(); return 0 }
+  }
+  return channel
+}
+
+const lanes = new Map<Lane, { worker: Channel; pending: Map<number, Pending> }>()
 let sequence = 0
 let stopping = false
 const indexAdmission = new AbortController()
@@ -29,13 +75,7 @@ function dispatchWorkspaceRequest<T extends WorkspaceRequest>(
         : 'io'
   let state = lanes.get(lane)
   if (!state) {
-    const worker = new Worker(join(__dirname, 'workspace-worker.js'), {
-      env: {
-        ...process.env,
-        ERIS_RESOURCES_PATH: process.resourcesPath,
-        ERIS_APP_PATH: app.getAppPath()
-      }
-    })
+    const worker = openLane(lane)
     const pending = new Map<number, Pending>()
     state = { worker, pending }
     lanes.set(lane, state)
@@ -47,7 +87,7 @@ function dispatchWorkspaceRequest<T extends WorkspaceRequest>(
       }
       pending.clear()
     }
-    worker.on('message', (reply: WorkspaceReply) => {
+    worker.listen((reply) => {
       const entry = pending.get(reply.id)
       if (!entry) return
       pending.delete(reply.id)
@@ -55,12 +95,11 @@ function dispatchWorkspaceRequest<T extends WorkspaceRequest>(
       if (reply.error) entry.reject(new Error(reply.error))
       else entry.resolve(reply.result)
       if (!pending.size) worker.unref()
-    })
-    worker.on('error', fail)
-    worker.on('exit', (code) => fail(new Error(`Workspace ${lane} worker exited (${code})`)))
+    }, fail)
     worker.unref()
   }
   const { worker, pending } = state
+  if (lane === 'context' && pending.size >= 64) return Promise.reject(new Error('Context queue full'))
   worker.ref()
   return new Promise((resolve, reject) => {
     const id = ++sequence
@@ -72,7 +111,14 @@ function dispatchWorkspaceRequest<T extends WorkspaceRequest>(
       lane === 'index' ? 180_000 : 60_000
     )
     pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer })
-    worker.postMessage({ id, request })
+    try {
+      worker.postMessage({ id, request })
+    } catch (error) {
+      clearTimeout(timer)
+      pending.delete(id)
+      if (!pending.size) worker.unref()
+      reject(error)
+    }
   })
 }
 

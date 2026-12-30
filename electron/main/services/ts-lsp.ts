@@ -38,7 +38,7 @@ function pathFromUri(uri: string): string {
   return languageServerFilePath(uri)
 }
 
-export function configureTsLspRoot(root: string | null): void {
+export function configureTsLspRoot(root: string | null): Promise<void> | undefined {
   const canonical = root === null ? null : realpathAllowMissing(root)
   if (canonical === configuredRoot) return
   configuredRoot = canonical
@@ -46,7 +46,7 @@ export function configureTsLspRoot(root: string | null): void {
   session = null
   starting = null
   openDocs.clear()
-  if (previous) void previous.dispose()
+  return previous?.dispose()
 }
 
 async function ensureServer(root: string): Promise<boolean> {

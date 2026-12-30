@@ -1,3 +1,7 @@
+import { sealContextText } from './context-text'
+import { retainedSequence } from './retained-sequence'
+import type { ScoreDocuments } from './cpu-search'
+import { bestRank } from './code-chunker'
 import { ContextRowDeque } from './context-row-deque'
 import { workingStateText } from '../../../src/shared/thread-working-state'
 import { contextRecord } from '../../../src/shared/context-record'
@@ -176,7 +180,7 @@ export class ContextMemoryStore {
     this.generations.set(key, ++this.counter)
   }
   config: ContextMemorySettings = ContextMemorySettingsSchema.parse({})
-  constructor(private now = () => Date.now()) {}
+  constructor(private now = () => Date.now(), private onRevoke?: (key?: string) => void) {}
   configure(config: ContextMemorySettings) {
     const capacityGrew =
       config.maxMessages > this.config.maxMessages ||
@@ -363,8 +367,10 @@ export class ContextMemoryStore {
     return this.entries.has(key)
   }
   private revoke(key?: string) {
+    this.onRevoke?.(key)
     if (!key || (this.revocations.size >= 256 && !this.revocations.has(key))) {
       // A forgotten key cannot prove a lease current, so forgetting revokes every lease.
+      if (key) this.onRevoke?.()
       this.revocations.clear()
       this.revocationFloor++
     }
@@ -584,6 +590,7 @@ export class ContextMemoryStore {
   }
   private trackRow(entry: ThreadEntry, row: RecordEntry) {
     const id = entry.firstRow + entry.records.length
+    row.message = sealContextText(row.message)
     entry.records.push(row)
     entry.chunked ||= row.message.contextContentLength !== undefined
     entry.ordinalCounts.set(row.ordinal, (entry.ordinalCounts.get(row.ordinal) ?? 0) + 1)
@@ -888,6 +895,7 @@ export class ContextMemoryStore {
       scratchBytes?: number
       /** A model asked for this: only real matches, without the pins it already holds. */
       explicitSearch?: boolean
+      semanticScores?: ScoreDocuments
     } = {}
   ): Promise<{
     prompt: MemoryPrompt
@@ -993,6 +1001,26 @@ export class ContextMemoryStore {
     for (let i = Math.max(0, records.length - RECENT_ROWS); i < records.length; i++)
       rowIds.add(firstRow + i)
     const covered = new Set(options.coveredSourceIds ?? [])
+    const semanticIds: number[] = []
+    if (options.explicitSearch && options.semanticScores && !sensitive.test(query)) {
+      const eligibleRows: { id: number; text: string }[] = []
+      for (let i = records.length - 1; i >= Math.max(0, records.length - 96); i--) {
+        const row = records.get(i)
+        if (!row || covered.has(row.message.id) || row.message.id === options.excludeId ||
+          recallExcluded(row, controls, forgotten, options.projectRoot)) continue
+        const text = row.message.content.slice(0, 512)
+        if (text.trim() && !sensitive.test(text)) eligibleRows.push({ id: firstRow + i, text })
+      }
+      const scores = await options.semanticScores(query, eligibleRows.map((r) => r.text), options.signal)
+      options.signal?.throwIfAborted()
+      if (scores?.length === eligibleRows.length) {
+        for (const hit of eligibleRows.map((row, i) => ({ ...row, score: scores[i]! }))
+          .filter((row) => row.score >= 0.5).sort((a, b) => b.score - a.score).slice(0, 8)) {
+          semanticIds.push(hit.id)
+          rowIds.add(hit.id)
+        }
+      }
+    }
     let duplicateSourceMessages = 0,
       duplicateEstimatedTokensAvoided = 0
     type RankedRow = { row: RecordEntry; score: number; terms: Set<string> }
@@ -1016,7 +1044,7 @@ export class ContextMemoryStore {
       )
         continue
       const terms = matched.get(id) ?? new Set<string>()
-      if (options.explicitSearch && !terms.size) continue
+      if (options.explicitSearch && !terms.size && !semanticIds.includes(id)) continue
       const score =
         weighted.reduce(
           (sum, { token, weight }) => sum + weight * tokenScore(token, (term) => terms.has(term)),
@@ -1025,7 +1053,7 @@ export class ContextMemoryStore {
         (row.salient && m.role === 'user' ? 12 : 0) +
         (resume && unfinished(m) ? 15 : 0) +
         (position >= records.length - RECENT_ROWS ? 3 : 0)
-      if (score === 0) continue
+      if (score === 0 && !semanticIds.includes(id)) continue
       if (covered.has(m.id)) {
         duplicateSourceMessages++
         duplicateEstimatedTokensAvoided += Math.ceil(Math.min(m.content.length, 1800) / 3)
@@ -1038,6 +1066,11 @@ export class ContextMemoryStore {
         ranked = ranked.sort(byScore).slice(0, MAX_RANKED_ROWS)
     }
     ranked = ranked.sort(byScore).slice(0, MAX_RANKED_ROWS)
+    if (semanticIds.length) {
+      const hits = semanticIds.flatMap((id) => ranked.filter((r) => r.row === records.get(id - firstRow)))
+      const order = bestRank(ranked.filter((r) => r.terms.size), hits, MAX_RANKED_ROWS)
+      ranked = order.map((entry, index) => ({ ...entry, score: order.length - index }))
+    }
     const candidates: Array<{ fact: MemoryFact; score: number; message?: ChatMessage }> = []
     let candidateCount = eligible - ranked.length
     const add = (candidate: (typeof candidates)[number]) => {
@@ -1264,4 +1297,4 @@ export class ContextMemoryStore {
     }
   }
 }
-export const contextMemoryStore = new ContextMemoryStore()
+export const contextMemoryStore = new ContextMemoryStore(undefined, (key) => retainedSequence.invalidate(key))

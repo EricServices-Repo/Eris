@@ -1,3 +1,5 @@
+import { retainedSequence } from './retained-sequence'
+import { scoreDocuments } from './cpu-search'
 import {
   recallExpansion,
   recallQuery,
@@ -42,6 +44,35 @@ import {
   type ContextPage,
   type MemoryControls
 } from '../../../src/shared/context-memory'
+// Large manual tiers reserve space against the same profile envelope as renderer history.
+// Only the utility process retains the index. Main still checks epochs at dispatch.
+let remoteTier: import('./context-memory-store').ContextReservation | null = null
+let processUsage: { rss: number; owned: number; at: number } | undefined
+export function lastMemoryProcessSample() {
+  return remoteTier && processUsage ? { ...processUsage } : undefined
+}
+const largeProfile = () => process.type === 'browser' && contextMemoryStore.config.maxMemoryMiB > 1024
+function releaseProcessTier(key?: string) {
+  if (!remoteTier) return
+  processUsage = undefined
+  if (!key) {
+    remoteTier.release()
+    remoteTier = null
+  }
+  void workspaceRequest({ type: 'context-release', key }).catch(() => undefined)
+}
+function processBudget() {
+  const profile = contextMemoryStore.config
+  if (!largeProfile() || !profile.enabled) {
+    releaseProcessTier()
+    return null
+  }
+  const available = Math.floor(contextMemoryStore.ledger.envelopeBytes / 1024 ** 2) - 64
+  if (remoteTier && remoteTier.bytes !== available * 1024 ** 2) releaseProcessTier()
+  if (available < profile.maxThreadMiB + 32) return null
+  remoteTier ??= contextMemoryStore.reserve('process-tier', available * 1024 ** 2)
+  return remoteTier ? { ...profile, maxMemoryMiB: available } : null
+}
 const pending = new Map<string, SharedHydration>()
 const scheduler = new HydrationScheduler()
 registerOptionalContextMemory({
@@ -50,6 +81,8 @@ registerOptionalContextMemory({
     const releasedBytes = contextMemoryStore.setPressureLimit(bytes)
     if (releasedBytes > 0)
       logInfo('Context store eviction', { pressure, releasedBytes, limitBytes: bytes })
+    if (pressure === 'critical' || contextMemoryStore.overEnvelopeBytes > 0) releaseProcessTier()
+    if (pressure === 'critical') retainedSequence.invalidate()
     if (pressure === 'critical') for (const load of pending.values()) load.controller.abort()
   }
 })
@@ -75,6 +108,7 @@ const dir = conversationDirectory
 export function invalidateConversationMemory(root: string | null, id: string) {
   const key = memoryKey(root, id)
   pending.get(key)?.controller.abort()
+  releaseProcessTier(key)
   contextMemoryStore.clear(key)
 }
 export function updateConversationMemory(root: string | null, thread: ChatThread) {
@@ -104,9 +138,21 @@ export async function warmConversationMemory(
     ...policy,
     maxThreadMiB: namespaceThreadMiB(policy)
   })
-  if (!policy.enabled || !contextMemoryStore.config.enabled) return
+  if (!policy.enabled || !contextMemoryStore.config.enabled) {
+    releaseProcessTier(contextMemoryStore.config.enabled ? key : undefined)
+    return
+  }
   if (refreshContextMemoryPressure().pressure === 'critical') return
   signal?.throwIfAborted()
+  const budget = processBudget()
+  if (largeProfile() && !budget) return
+  if (budget) {
+    await abortable(workspaceRequest({
+      type: 'context-rank', dir: dir(root), id, key, budget,
+      policy: { ...policy, maxThreadMiB: namespaceThreadMiB(policy) }
+    }), signal ? [signal] : [])
+    return
+  }
   const existing = pending.get(key)
   if (existing) {
     if (priority === 'foreground') scheduler.promote(key)
@@ -428,21 +474,44 @@ export async function conversationContext(
       return attachExpansion(
         await recallWithoutRam(root, id, query, policy, { ...options, signal })
       )
-    await warmConversationMemory(root, id, settings, signal)
-    if (contextMemoryStore.config.enabled && !contextMemoryStore.has(memoryKey(root, id)))
-      await warmConversationMemory(root, id, settings, signal)
-    options.queryExpansion = contextMemoryStore.queryExpansion(
-      memoryKey(root, id),
-      query,
-      options.queryHints ?? {},
-      options
-    )
-    const result = await contextMemoryStore.select(memoryKey(root, id), query, {
-      ...options,
-      signal,
-      policy
-    })
     const key = memoryKey(root, id)
+    configureContextTier()
+    const processPolicy = processBudget()
+    let result: Awaited<ReturnType<ContextMemoryStore['select']>>
+    if (largeProfile() && policy.enabled && contextMemoryStore.config.enabled && !processPolicy)
+      return attachExpansion(await recallWithoutRam(root, id, query, policy, { ...options, signal }))
+    if (processPolicy && policy.enabled) {
+      const evidenceToken = contextMemoryStore.revocationToken(key)
+      const reservation = remoteTier
+      const response = await abortable(workspaceRequest({
+        type: 'context-rank', dir: dir(root), id, key, budget: processPolicy,
+        policy: { ...policy, maxThreadMiB: namespaceThreadMiB(policy) },
+        query: query.slice(0, 8192), queryExpansion: options.queryExpansion?.slice(0, 1024),
+        projectRoot: options.projectRoot, excludeId: options.excludeId, tokens: options.tokens,
+        coveredSourceIds: options.coveredSourceIds?.slice(-4096), explicitSearch: options.explicitSearch
+      }), [signal]).catch(() => null)
+      signal.throwIfAborted()
+      if (reservation !== remoteTier || contextMemoryStore.revocationToken(key) !== evidenceToken)
+        return contextMemoryStore.unavailable(key, 'Conversation changed during selection.', false)
+      processUsage = response ? { rss: response.rss, owned: response.owned, at: Date.now() } : undefined
+      if (response?.result) {
+        result = response.result
+        result.prompt.evidenceToken = evidenceToken
+      } else {
+        result = contextMemoryStore.unavailable(key, 'Memory process unavailable. Using recent history.', false)
+      }
+    } else {
+      await warmConversationMemory(root, id, settings, signal)
+      if (contextMemoryStore.config.enabled && !contextMemoryStore.has(key))
+        await warmConversationMemory(root, id, settings, signal)
+      options.queryExpansion = contextMemoryStore.queryExpansion(key, query, options.queryHints ?? {}, options)
+      result = await contextMemoryStore.select(key, query, {
+        ...options,
+        semanticScores: options.explicitSearch && settings.intelligence.cpuSemanticSearch ? scoreDocuments : undefined,
+        signal,
+        policy
+      })
+    }
     configureContextTier()
     if (
       policy.enabled &&
@@ -665,6 +734,7 @@ export async function saveMemoryControls(
     write: controls,
     expectedSource
   })
+  releaseProcessTier(memoryKey(root, id))
   contextMemoryStore.setControls(memoryKey(root, id), saved)
   return saved
 }
