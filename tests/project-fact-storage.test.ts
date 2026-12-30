@@ -91,6 +91,7 @@ describe('project fact storage (#328)', () => {
     expect(facts.some((item) => item.text === 'Fact 1')).toBe(false)
   })
 
+  // Over 2,000 durable writes take around 50 seconds on the Windows CI runner.
   it('bounds history under real churn and keeps the newest of it', () => {
     vi.useFakeTimers()
     const keep = promote('Keep: the API is versioned under /v2')
@@ -110,7 +111,7 @@ describe('project fact storage (#328)', () => {
     expect(ended.find((fact) => fact.text === 'Naming rule 48')?.supersededBy).toBe(previous.id)
     expect(facts.some((fact) => fact.text === 'Churn 0')).toBe(false)
     expect(facts.some((fact) => fact.text === 'Churn 1009')).toBe(true)
-  }, 30000)
+  }, process.platform === 'win32' ? 120000 : 30000)
 
   it('still caps active facts after pruning', () => {
     for (let i = 0; i < PROJECT_FACTS_MAX_ACTIVE; i++) promote(`Fact ${i}`)

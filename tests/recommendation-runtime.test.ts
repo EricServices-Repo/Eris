@@ -303,6 +303,27 @@ describe('release asset contract', () => {
 })
 
 describe('production signing policy', () => {
+  it('scopes both signing exceptions to the approved release tag', () => {
+    const { releaseSigning } = createRequire(import.meta.url)('../scripts/release-source.cjs')
+    expect(releaseSigning('win', 'v0.7.18')).toBe('unsigned')
+    expect(releaseSigning('mac', 'v0.7.18')).toBe('ad-hoc')
+    for (const tag of ['', '0.7.18', 'v0.7.180', 'v0.7.18-rc', 'v0.7.19', 'v1.0.0']) {
+      expect(releaseSigning('win', tag)).toBe('signed')
+      expect(releaseSigning('mac', tag)).toBe('signed')
+    }
+  })
+  it('requires an ad hoc signature, hardened runtime and release entitlements', () => {
+    const { checkAdHocMac } = createRequire(import.meta.url)('../scripts/verify-distributable.cjs')
+    const required = { 'com.apple.security.cs.allow-jit': true }
+    const detail = 'Signature=adhoc\nCodeDirectory v=20500 flags=0x10002(adhoc,runtime)'
+    const check = (info: string, rights: object = required) => checkAdHocMac(info, rights, required)
+    expect(() => check(detail)).not.toThrow()
+    expect(() => check(detail.replace('adhoc', 'invalid'))).toThrow()
+    expect(() => check(detail.replace(',runtime', ''))).toThrow()
+    expect(() => check(detail + '\nAuthority=Developer ID Application: Example')).toThrow()
+    expect(() => check(detail, {})).toThrow()
+    expect(() => check(detail, { ...required, 'com.apple.security.get-task-allow': true })).toThrow()
+  })
   const { checkWindows, checkMac } = createRequire(import.meta.url)('../scripts/verify-distributable.cjs')
   it('requires a trusted timestamped signature from the pinned Windows signer', () => {
     const thumbprint = 'A'.repeat(40)

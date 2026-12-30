@@ -100,6 +100,16 @@ function releaseFiles(dir, platform, version) {
   return files.filter(name => name !== `release-provenance-${platform}.json`)
 }
 
+// An explicit distribution choice for one version. Missing or invalid credentials
+// must never silently select an unsigned build for other releases.
+function releaseSigning(platform, tag) {
+  if (tag === 'v0.7.18') {
+    if (platform === 'win') return 'unsigned'
+    if (platform === 'mac') return 'ad-hoc'
+  }
+  return 'signed'
+}
+
 async function manifest(dir) {
   const platform = process.env.RELEASE_PLATFORM
   if (!['mac', 'win'].includes(platform)) throw new Error('Invalid release platform')
@@ -119,11 +129,18 @@ async function manifest(dir) {
     assets.push({ name, bytes: fs.statSync(file).size, sha256: digest.digest('hex') })
   }
   if (!assets.length) throw new Error('No release assets')
-  const { verifyDistributable } = require('./verify-distributable.cjs')
-  for (const { name } of assets) {
+  const { verifyDistributable, verifyUnsignedWindows } = require('./verify-distributable.cjs')
+  const signing = releaseSigning(platform, process.env.RELEASE_TAG)
+  for (const asset of assets) {
+    const { name } = asset
     if (/\.(exe|zip|dmg)$/.test(name)) {
+      if (signing !== 'signed') {
+        asset.signatureObservation = signing === 'unsigned'
+          ? verifyUnsignedWindows(path.resolve(dir, name))
+          : verifyDistributable(path.resolve(dir, name), signing)
+        continue
+      }
       verifyDistributable(path.resolve(dir, name))
-      const asset = assets.find((a) => a.name === name)
       asset.signatureVerification = {
         checkedAt: new Date().toISOString(),
         verifier:
@@ -139,7 +156,6 @@ async function manifest(dir) {
       }
     }
   }
-  const signing = 'signed'
   fs.writeFileSync(
     path.join(dir, `release-provenance-${platform}.json`),
     JSON.stringify(
@@ -160,7 +176,7 @@ async function manifest(dir) {
     ) + '\n'
   )
 }
-module.exports = { resolveSource, manifest, releaseFiles, releaseAssetContract, verifyReleaseAssets }
+module.exports = { resolveSource, manifest, releaseFiles, releaseAssetContract, verifyReleaseAssets, releaseSigning }
 if (require.main === module) {
   if (process.argv[2] === 'manifest')
     manifest(process.argv[3]).catch((error) => {

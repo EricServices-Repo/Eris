@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.7.17 — 2026-12-30
+## 0.7.18 — 2026-12-30
+
+- Fix undo checkpoints for language edits in macOS workspaces opened through a folder alias.
+- The Windows x64 installers for this version are unsigned. Windows may display an unknown publisher warning.
+- The macOS Apple Silicon apps are ad hoc signed without Apple notarization. macOS may block opening the apps.
+
+## 0.7.17 — 2026-12-30 (unpublished)
 
 - Protect unsaved work with save conflict checks, encrypted recovery drafts and safer project-wide edits.
 - Review staged and unstaged changes, stage individual hunks and preserve unmerged agent work when cleaning up worktrees.

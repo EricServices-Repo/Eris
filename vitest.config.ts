@@ -9,6 +9,8 @@ export default defineConfig({
     }
   },
   test: {
+    // Allow filesystem cleanup to finish under concurrent Windows CI workloads.
+    ...(process.platform === 'win32' && process.env.CI ? { hookTimeout: 60000 } : {}),
     environment: 'node',
     include: ['tests/**/*.test.ts'],
     setupFiles: ['tests/setup.ts'],

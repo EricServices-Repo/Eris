@@ -1,4 +1,4 @@
-import { relative, isAbsolute } from 'path'
+import { relative, isAbsolute, join, sep } from 'path'
 import { lspDidChange } from './language-servers'
 import { randomUUID } from 'crypto'
 import { openSync, readSync, closeSync, statSync } from 'fs'
@@ -90,6 +90,15 @@ export function singleDocumentEdits(raw: unknown, path: string, version: number)
 }
 type Change = { path: string; before: string; after: string; plan: MutationPlan }
 
+// Language servers can return either the opened root (/var) or its physical
+// name (/private/var). Check the same components below the root in both cases.
+function languageTarget(root: string, input: string) {
+  if (!isAbsolute(input)) return checkedMutationPath(root, input)
+  const rel = relative(root, input)
+  const outside = isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)
+  return checkedMutationPath(root, outside ? input : rel)
+}
+
 function languageChanges(root: string, primary: Change, raw: unknown, version: number): Change[] {
   const edit = z
     .object({
@@ -124,7 +133,7 @@ function languageChanges(root: string, primary: Change, raw: unknown, version: n
     const uri = new URL(textDocument.uri)
     if (uri.protocol !== 'file:' || uri.host || uri.search || uri.hash)
       throw new Error('Only local files can be edited')
-    const path = checkedMutationPath(root, relative(root, fileURLToPath(uri)))
+    const path = languageTarget(root, fileURLToPath(uri))
     const key = process.platform === 'win32' ? path.toLowerCase() : path
     if (seen.has(key)) throw new Error('Repeated edit target')
     seen.add(key)
@@ -183,10 +192,7 @@ export async function previewLanguageEdit(
   current: () => boolean
 ) {
   prune()
-  const path = checkedMutationPath(
-    root,
-    isAbsolute(input.path) ? relative(root, input.path) : input.path
-  )
+  const path = languageTarget(root, input.path)
   if (statSync(path).size > 2000000) throw new Error('Language edit source exceeds 2 MB')
   const plan = prepareMutationPlan(root, [path])
   const fd = openSync(path, 'r'),
@@ -296,7 +302,9 @@ export async function applyLanguageEdit(
       for (const change of item.changes) {
         if (change.before === change.after) continue
         publishWorkspaceText(root, change.path, change.after, change.plan)
-        if (!recordWriteOp(root, checkpoint.id, change.path, change.before, change.after))
+        // Checkpoints resolve paths in the originally opened workspace.
+        const checkpointPath = join(root, relative(item.root, change.path))
+        if (!recordWriteOp(root, checkpoint.id, checkpointPath, change.before, change.after))
           throw new Error('Checkpoint unavailable')
       }
     } catch (error) {

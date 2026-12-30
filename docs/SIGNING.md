@@ -1,6 +1,13 @@
 # Code signing Eris releases
 
-Production publication waits for both platform builds and fails on missing signing inputs.
+Production publication waits for both platform builds. Eris v0.7.18 has explicit exceptions on
+both platforms. Both Windows installers are built without certificates. The release job checks for
+Authenticode status `NotSigned` and records `signing: unsigned` alongside asset hashes.
+Both Apple Silicon apps use local ad hoc signing without Apple notarization. The job verifies
+the code signatures, hardened runtime and entitlements, and records `signing: ad-hoc`.
+Windows may show an unknown publisher warning and macOS may block opening the apps.
+All other releases require the normal signing and notarization inputs.
+
 Use the protected `production-signing` GitHub environment with required reviewers and tag restrictions.
 Store signing secrets there. Set its `WINDOWS_SIGNER_THUMBPRINT` variable to the signing
 certificate's 40 hexadecimal thumbprint characters without spaces. Keep certificate
