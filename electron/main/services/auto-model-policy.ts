@@ -1,3 +1,4 @@
+import { executionPolicy, type ExecutionPolicy } from '../../../src/shared/model-execution'
 import { estimatedNativeAnswerMs } from './model-latency'
 import { isNativeGgufRef } from '../../../src/shared/model-destination'
 import { connectionModelRef } from '../../../src/shared/eris-cloud'
@@ -12,7 +13,7 @@ import { CONTEXT_HEADROOM_BYTES, inferenceBudgetBytes } from './vram-fit'
 // Avoid a model reload for small heuristic differences; measured quality still wins.
 export const SWITCH_MARGIN = 10
 
-export type ExecutionPolicy = 'fixed' | 'auto-local' | 'auto-any'
+export { executionPolicy, type ExecutionPolicy }
 export type ModelCandidate = {
   model: string
   eligible: boolean
@@ -27,12 +28,6 @@ export type AutoModelChoice = {
   basis: 'telemetry' | 'eval' | 'profile'
   policy: ExecutionPolicy
   candidates: ModelCandidate[]
-}
-export function executionPolicy(settings: AppSettings, selected: string): ExecutionPolicy {
-  if (selected.trim() && !['auto', 'auto-local', 'auto-any'].includes(selected)) return 'fixed'
-  if (selected === 'auto-local' || settings.agent.routing.profile === 'local') return 'auto-local'
-  if (selected === 'auto-any') return 'auto-any'
-  return settings.models.defaultModel === 'auto-local' ? 'auto-local' : 'auto-any'
 }
 
 /** Execution locality is stricter than permission to disclose recall to an approved LAN host. */

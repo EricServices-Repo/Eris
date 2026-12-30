@@ -1,3 +1,4 @@
+import { CHAT_AGENT_CONTRACTS } from '@/shared/agent-contract'
 import { LoadingSettingsDialog } from '@/components/LoadingSettingsDialog'
 import {
   lazy,
@@ -1016,6 +1017,9 @@ export default function App() {
                   skills={skills}
                   activeSkills={activeSkills}
                   chatMode={chatMode}
+                  executionSettings={settings}
+                  specialist={agents.find(agent => agent.id === selectedAgentId) ??
+                    CHAT_AGENT_CONTRACTS.find(agent => agent.id === selectedAgentId)}
                   onChatModeChange={setChatMode}
                   models={models}
                   selectedModel={selectedModel}

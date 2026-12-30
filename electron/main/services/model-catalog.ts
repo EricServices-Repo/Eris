@@ -1,3 +1,4 @@
+import { isLoopbackUrl } from '../../../src/shared/model-destination'
 import { CONNECT_MODEL_MESSAGE } from '../../../src/shared/model-setup'
 import { migrateRetiredModel } from '../../../src/shared/legacy-model-ref'
 import {
@@ -172,7 +173,12 @@ export async function getModelsStatus(
         : CONNECT_MODEL_MESSAGE,
     builtin: [],
     local,
-    models,
+    models: models.map(model => {
+      if (model.source !== 'connection') return model
+      const connection = resolveConnectionForModel(settings, model.name)
+      return { ...model, locality: connection && isLoopbackUrl(connection.baseUrl)
+        ? 'loopback' as const : 'remote' as const }
+    }),
     connections: connections.map((connection) => {
       const placements = placementsFor(connection)
       return placements.length ? { ...connection, placements } : connection
