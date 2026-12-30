@@ -45,7 +45,7 @@ Object.assign(window, {
     })
   }
 })
-function Fixture({ modelsReady = true }: { modelsReady?: boolean }) {
+function Fixture({ modelsReady = true, reviewer = false }: { modelsReady?: boolean; reviewer?: boolean }) {
   const [mode, setMode] = useState<ChatMode>('agent')
   return (
     <div id="layout-fixture" style={{ width: 640 }}>
@@ -63,6 +63,7 @@ function Fixture({ modelsReady = true }: { modelsReady?: boolean }) {
           skills={[]}
           activeSkills={[]}
           chatMode={mode}
+          specialist={reviewer ? { name: 'Reviewer', tools: 'read' } : undefined}
           onChatModeChange={setMode}
           models={[]}
           selectedModel="auto"
@@ -225,6 +226,17 @@ async function checkEmptyModelComposer() {
     root.render(<Fixture modelsReady />)
     await tick()
     assert(!send.disabled, 'The existing draft must be sendable once a model is ready')
+    const policy = () => host.querySelector('.composer-policy')?.textContent ?? ''
+    assert(policy().includes('May edit files'), 'Agent must disclose edit permission')
+    root.render(<Fixture modelsReady reviewer />)
+    await tick()
+    assert(policy().includes('Reviewer · Read only') && !policy().includes('May edit files'),
+      'A pinned reviewer must disclose the edit restriction')
+    const permissions = host.querySelector<HTMLSelectElement>('[aria-label="Task permissions"]')!
+    permissions.value = 'ask'
+    permissions.dispatchEvent(new Event('change', { bubbles: true }))
+    await tick()
+    assert(policy().includes('Ask · Read only'), 'Ask must remain read only with a pinned profile')
   } finally {
     root.unmount()
     host.remove()

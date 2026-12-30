@@ -54,10 +54,12 @@ export function appendChatMessage(
   workspacePath: string | null,
   id: string,
   message: ChatMessage,
-  model?: string
+  model?: string,
+  anchor?: { sequence: number; createdAt: number }
 ): Promise<ChatThread> {
   return workspaceRequest({
     type: 'chat-append',
+    anchor,
     dir: chatsDir(workspacePath),
     id,
     message,

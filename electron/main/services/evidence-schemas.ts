@@ -65,6 +65,9 @@ const task = z
       targetFiles: z.array(path).max(100),
       targetReason: z.string().max(200).optional(),
       resumeFileRequirements: z.boolean().optional(),
+      resumeSource: z.object({
+        text: z.string().max(1200), paths: z.array(path).min(1).max(100)
+      }).strict().optional(),
       targetQuestion: z.object({ text: z.string().max(200), choices: z.array(path).max(20) }).optional(),
       evidence: z.literal('source-read').optional(),
       state: z.enum(['resolved', 'needs-reference', 'needs-clarification'])

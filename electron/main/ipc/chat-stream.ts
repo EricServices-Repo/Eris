@@ -87,6 +87,8 @@ import { inferenceGovernorStatus } from '../services/inference-governor'
 import {
   finishChatJob,
   getLatestChatJob,
+  stageChatReply,
+  recoverChatReply,
   listChatActivity,
   admitChatJob,
   markChatJobRunning,
@@ -224,7 +226,10 @@ export function registerChatStreamIpc(): void {
         status: admission.job.status
       })
       if (admission.duplicate) {
-        replayChatJob(admission.job, event.sender)
+        const snapshot = admission.job.pendingReply
+          ? await recoverChatReply(admission.job, appendChatMessage)
+          : admission.job
+        replayChatJob(snapshot, event.sender)
         return true
       }
     } catch (error) {
@@ -298,6 +303,7 @@ export function registerChatStreamIpc(): void {
           let conversationMemory: MemoryPrompt | undefined
           let workingState: ThreadWorkingStateBuilder | undefined
           let completionEvidence: import('../../../src/shared/task-contract').TaskCompletionEvidence | undefined
+          let anchor: { sequence: number; createdAt: number } | undefined
           let replySnapshot: ChatMessage | undefined
           const persistReply = async (terminal: string) => {
             if (!contextThreadId) return true
@@ -328,7 +334,10 @@ export function registerChatStreamIpc(): void {
               if (dependencies && !selectedPaths.length)
                 dependencies = { ...dependencies, complete: false }
               replySnapshot.contextResult = {...replySnapshot.contextResult!,dependencies}
-              const saved = await appendChatMessage(workspacePath, contextThreadId, replySnapshot)
+              if (anchor) await stageChatReply(requestId, {
+                version: 1, userSequence: anchor.sequence, userCreatedAt: anchor.createdAt, reply: replySnapshot
+              })
+              const saved = await appendChatMessage(workspacePath, contextThreadId, replySnapshot, undefined, anchor)
               replySnapshot = saved.messages.find(message => message.id === replySnapshot!.id) ?? replySnapshot
               return true
             } catch (error) {
@@ -370,6 +379,9 @@ export function registerChatStreamIpc(): void {
                 },
                 payload.model
               )
+              const user = recent.messages.at(-1)
+              if (user?.id === requestId + ':user' && user.role === 'user' && user.contextSequence)
+                anchor = { sequence: user.contextSequence, createdAt: user.createdAt }
               canonicalHistory = recent.messages
                 .filter((m) => m.id !== `${requestId}:user` && m.role !== 'system')
                 .map(({ id, role, content, agentId, agentName }) => ({
@@ -1393,11 +1405,14 @@ export function registerChatStreamIpc(): void {
         pendingUserQuestions(job.id, event.sender).length
     }))
   })
-  ipcMain.handle('chat:jobLatest', (event, threadId?: string | null) => {
+  ipcMain.handle('chat:jobLatest', async (event, threadId?: string | null) => {
     if (appState.mainWindow && event.sender !== appState.mainWindow.webContents) return null
     if (threadId != null && !/^[a-zA-Z0-9_-]{1,128}$/.test(threadId)) return null
-    const job = getLatestChatJob(appState.currentWorkspace, threadId)
+    let job = getLatestChatJob(appState.currentWorkspace, threadId)
     if (!job) return null
+    if (threadId && job.pendingReply) job = await recoverChatReply(job, appendChatMessage)
+    if (job.workspacePath !== appState.currentWorkspace) return null
+    delete job.pendingReply
     return {
       ...job,
       interactions: ['queued', 'running'].includes(job.status)

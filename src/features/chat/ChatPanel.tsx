@@ -3,7 +3,7 @@ import { ChatLiveActivity } from './ChatLiveActivity'
 import { MAX_QUEUED_MESSAGES } from '@/shared/chat-queue'
 import { imagePromptFromCommand } from '@/shared/image-generation'
 import { ModelSetupCard } from '@/features/onboarding/ModelSetupCard'
-import { isAutomaticModelSelection } from '@/shared/model-execution'
+import { executionPolicy, isAutomaticModelSelection } from '@/shared/model-execution'
 import { PanelActions } from '@/components/PanelActions'
 import { ContextMemoryInspector } from './ContextMemoryInspector'
 import { useRequestFocus } from '@/hooks/useDialogFocus'
@@ -342,6 +342,8 @@ interface Props {
   attachments: ChatAttachment[]
   skills: SkillRecord[]
   activeSkills: ActiveSkillRef[]
+  executionSettings?: import('@/shared/settings-schema').AppSettings | null
+  specialist?: Pick<import('@/shared/settings-schema').ResolvedAgent, 'name' | 'tools'>
   chatMode: ChatMode
   onChatModeChange: (mode: ChatMode) => void
   models: ModelInfo[]
@@ -557,6 +559,8 @@ export function ChatPanel({
   skills,
   activeSkills,
   chatMode,
+  executionSettings = null,
+  specialist,
   onChatModeChange,
   models,
   selectedModel,
@@ -825,7 +829,8 @@ export function ChatPanel({
 
   const modelLabel = (m: ModelInfo): string => {
     if (m.name === 'auto-local') return 'Auto (this computer only)'
-    if (m.name === 'auto-any') return 'Auto (any connected model)'
+    if (m.name === 'auto-any') return executionPolicy(executionSettings, m.name) === 'auto-local'
+      ? 'Auto-any (limited to this computer)' : 'Auto (any connected model)'
     if (m.name === 'auto') return 'Auto (settings policy)'
     if (m.source === 'local') return m.name
     // Eris Cloud models already carry their `cloud:` name; other providers get theirs.
@@ -834,7 +839,7 @@ export function ChatPanel({
   }
 
   const modelDataHint = (m: ModelInfo): string => {
-    if (m.name === 'auto-local')
+    if (executionPolicy(executionSettings, m.name) === 'auto-local')
       return 'Selects and may recover with eligible models on this device, including loopback model servers. Remote and LAN endpoints are excluded. Agent Auto chooses the role separately.'
     if (m.name === 'auto-any')
       return 'Selects among eligible local and configured remote models. The chosen provider receives the prompt and attached context subject to memory disclosure settings. Recovery may use another eligible local worker.'
@@ -842,6 +847,7 @@ export function ChatPanel({
       return 'Eris selects a ready model for this task. When outcome routing is enabled, saved run outcomes and eval scores can influence the choice. The selected provider may receive your prompt and attached project context.'
     if (m.ready === false)
       return 'This model is not currently ready. Reconnect or enable its provider in Settings → Models.'
+    if (m.locality === 'loopback') return 'Runs through a model server on this computer.'
     if (m.source === 'builtin' || m.source === 'local')
       return 'Runs on this device. Prompts and attached files stay local to Eris.'
     if (isErisCloudModelRef(m.name))
@@ -860,6 +866,19 @@ export function ChatPanel({
     if (isAutomaticModelSelection(selectedModel) || isErisCloudModelRef(selectedModel)) return
     if (selectValue && selectValue !== selectedModel) onModelChange(selectValue)
   }, [selectValue, selectedModel, onModelChange])
+
+  const policy = executionPolicy(executionSettings, selectValue)
+  const chosen = modelOptions.find(m => m.name === selectValue)!
+  const restricted = specialist?.tools === 'read' || specialist?.tools === 'none'
+  const access = chatMode === 'ask' ? 'Ask · Read only'
+    : restricted ? specialist.name + (specialist.tools === 'none' ? ' · Answer only' : ' · Read only')
+      : 'Agent · May edit files'
+  const destination = policy === 'auto-local' ? 'Auto · This computer only'
+    : policy === 'auto-any' ? 'Auto · May use connected providers'
+      : chosen.source === 'local' ? 'Fixed · This computer'
+        : chosen.locality === 'loopback' ? 'Fixed · Local server'
+          : executionSettings?.agent.routing.workspaceLocalOnly ? 'Blocked · Choose a local model'
+            : isErisCloudModelRef(selectValue) ? 'Fixed · Eris Cloud' : 'Fixed · Connected provider'
 
   const [launching, setLaunching] = useState(false)
   const [launchError, setLaunchError] = useState('')
@@ -1473,13 +1492,19 @@ export function ChatPanel({
                   ))}
                 </div>
               )}
-              <div className="composer-policy" title={modelDataHint(modelOptions.find(m => m.name === selectValue)!)}>
-                <span>{chatMode === 'ask' ? 'Ask · Read only' : 'Agent · May edit files'}</span>
-                <span>{selectValue === 'auto-local' || selectValue.startsWith('local:')
-                  ? 'This computer only'
-                  : selectValue === 'auto-any' || selectValue === 'auto'
-                    ? 'May use connected providers'
-                    : isErisCloudModelRef(selectValue) ? 'Eris Cloud' : 'Connected provider'}</span>
+              <div className="composer-policy" aria-live="polite" title={modelDataHint(chosen)}>
+                <span>{access}</span>
+                <span>{destination}</span>
+                {chatMode === 'agent' && (restricted ? (
+                  <span>To edit files, choose Agent or Coder in the specialist picker.</span>
+                ) : executionSettings && (
+                  <span>
+                    {executionSettings.agent.autoKeepDiffs ? 'Edits kept automatically' : 'Review edits after writing'}
+                    {' · '}
+                    {executionSettings.agent.commandApproval === 'auto'
+                      ? 'Commands may run automatically' : 'Unapproved commands need permission'}
+                  </span>
+                ))}
               </div>
               {workspacePath && chatMode === 'agent' && draft.trim() && (
                 <div className="composer-policy">
@@ -1541,7 +1566,7 @@ export function ChatPanel({
                     disabled={streaming}
                     onChange={(e) => {
                       const value = e.target.value
-                      if (value === 'auto-any' && selectedModel !== 'auto-any') {
+                      if (executionPolicy(executionSettings, value) === 'auto-any' && selectedModel !== 'auto-any') {
                         const providers = [...new Set(models.filter(m => m.source === 'connection' && m.ready).map(m => m.connectionId || m.provider || m.name))]
                         if (!window.confirm(`Allow Auto to send prompts and project context to connected providers? Available connections: ${providers.join(', ') || 'none currently available'}.`)) return
                       }

@@ -23,3 +23,34 @@ export function reduceRequestStream(state: Stream, event: Event): Stream {
     [event.type]: event.type === 'reasoning' ? capReasoning(text) : text
   }
 }
+
+type Stage = 'queued' | 'running' | 'awaiting-user' | 'partial' | 'terminal'
+type Progress = { stage: Stage; revision: number; phase?: import('./task-timeline').TaskPhase }
+
+/** Keep only request metadata for background tabs. Text belongs to the selected
+ * transcript. A terminal event can arrive before the first lookup resolves. */
+export class RequestLifecycle {
+  private readonly states = new Map<string, Progress>()
+
+  get(id: string) { return this.states.get(id) }
+
+  advance(id: string, stage: Stage, revision?: number, phase?: Progress['phase']): boolean {
+    const prior = this.states.get(id)
+    if (prior?.stage === 'terminal') return false
+    if (revision !== undefined && prior && revision <= prior.revision) return false
+    if (stage === 'partial' && prior?.stage === 'awaiting-user') return false
+    this.states.delete(id)
+    this.states.set(id, {
+      stage,
+      revision: revision ?? prior?.revision ?? -1,
+      phase: phase ?? prior?.phase
+    })
+    if (this.states.size > 256) this.states.delete(this.states.keys().next().value!)
+    return true
+  }
+
+  phase(id: string, phase: NonNullable<Progress['phase']>, revision?: number) {
+    return this.advance(id, phase === 'approval' ? 'awaiting-user' :
+      phase === 'queued' ? 'queued' : 'running', revision, phase)
+  }
+}

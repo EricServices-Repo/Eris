@@ -1,4 +1,4 @@
-import { canRestoreChatJob } from '../src/shared/chat-jobs'
+import { chatRestoreAction } from '../src/shared/chat-jobs'
 import { cleanAnswerMarkers, displayedTerminalReply, finalizePostedAnswer, modelHistoryContent, upsertTerminalReply, visibleOutcomeAssessment } from '../src/shared/posted-answer'
 import type { ChatMessage, ChatThread } from '../src/shared/settings-schema'
 import { describe, expect, it } from 'vitest'
@@ -163,10 +163,10 @@ it('rejects stale chat snapshots across sends, terminals and workspace switches'
   const scope = { workspacePath: '/project-a', threadId: 'chat' }
   const slot = { activeId: null, lastIdAtLookup: null, lastId: null, terminal: false }
   const job = { ...scope, id: 'old' }
-  expect(canRestoreChatJob(job, scope, slot)).toBe(true)
-  expect(canRestoreChatJob(job, scope, { ...slot, activeId: 'new' })).toBe(false)
-  expect(canRestoreChatJob(job, scope, { ...slot, lastId: 'new' })).toBe(false)
-  expect(canRestoreChatJob(job, scope, { ...slot, terminal: true })).toBe(false)
-  expect(canRestoreChatJob(job, { ...scope, workspacePath: '/project-b' }, slot)).toBe(false)
-  expect(canRestoreChatJob(job, { ...scope, threadId: 'other' }, slot)).toBe(false)
+  expect(chatRestoreAction(job, scope, slot)).toBe('restore')
+  expect(chatRestoreAction(job, scope, { ...slot, activeId: 'new' })).toBe('ignore')
+  expect(chatRestoreAction(job, scope, { ...slot, lastId: 'new' })).toBe('ignore')
+  expect(chatRestoreAction(job, scope, { ...slot, terminal: true })).toBe('refresh')
+  expect(chatRestoreAction(job, { ...scope, workspacePath: '/project-b' }, slot)).toBe('ignore')
+  expect(chatRestoreAction(job, { ...scope, threadId: 'other' }, slot)).toBe('ignore')
 })

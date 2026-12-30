@@ -87,7 +87,7 @@ export type WorkspaceRequest =
   | { type: 'chat-get'; dir: string; id: string; page?: ChatPage }
   | { type: 'chat-save'; dir: string; thread: ChatThread }
   | { type: 'chat-delete'; dir: string; id: string }
-  | { type: 'chat-append'; dir: string; id: string; message: ChatMessage; model?: string }
+  | { type: 'chat-append'; anchor?: { sequence: number; createdAt: number }; dir: string; id: string; message: ChatMessage; model?: string }
   | {
       type: 'context-source-scope'
       dir: string

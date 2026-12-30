@@ -499,6 +499,7 @@ export interface IdeApi {
   onChatDiff: (
     cb: (data: {
       requestId: string
+      replayed?: boolean
       diff: {
         checkpointId: string
         opIndex: number
@@ -526,7 +527,7 @@ export interface IdeApi {
   onChatTerminal: (cb: (data: { requestId: string; text: string }) => void) => () => void
   onChatWorkspaceChanged: (cb: (data: { requestId: string }) => void) => () => void
   onChatPhase: (
-    cb: (data: import('./task-timeline').TaskPhaseEvent & { requestId: string }) => void
+    cb: (data: import('./task-timeline').TaskPhaseEvent & { requestId: string; revision?: number }) => void
   ) => () => void
   onChatStatus: (cb: (data: { requestId: string; text: string }) => void) => () => void
   onChatModel: (

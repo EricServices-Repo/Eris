@@ -248,6 +248,8 @@ export interface TaskContract {
     targetFiles: string[]
     targetReason?: string
     resumeFileRequirements?: boolean
+    /** Proof inputs only. Write authority stays limited to targetFiles. */
+    resumeSource?: { text: string; paths: string[] }
     targetQuestion?: { text: string; choices: string[] }
     /** Compiled from the request, independently of worker/intent selection. */
     evidence?: 'source-read'

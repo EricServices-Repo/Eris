@@ -1,5 +1,5 @@
 import type { ChatJobSnapshot } from '../../../src/shared/chat-jobs'
-import { chatStreamSequence, finishChatJob, recordChatJobEvent } from './chat-job-controller'
+import { chatEventSequence, chatStreamSequence, finishChatJob, recordChatJobEvent } from './chat-job-controller'
 import { appendTaskEvent, flushTaskLedger } from './task-ledger'
 export interface ChatEventTarget {
   isDestroyed(): boolean
@@ -24,7 +24,7 @@ export function chatPublisher(requestId: string, target: () => ChatEventTarget) 
     const streamed = ['chat:answer', 'chat:thinking', 'chat:reasoning'].includes(channel)
     if (!sender.isDestroyed()) sender.send(channel, streamed
       ? { ...data, requestId, streamSequence: chatStreamSequence(requestId) }
-      : data)
+      : channel === 'chat:phase' ? { ...data, requestId, revision: chatEventSequence(requestId) } : data)
   }
 }
 /** Reattachment replays observations; approval requests and effects are never re-executed. */
@@ -45,9 +45,10 @@ export function replayChatJob(job: ChatJobSnapshot, target: ChatEventTarget): vo
         'chat:outcome'
       ].includes(item.channel)
     )
-      target.send(item.channel, item.payload)
-  if (job.timeline) target.send('chat:phase', { requestId: job.id, ...job.timeline.current })
-  target.send('chat:job-snapshot', { requestId: job.id, job })
+      target.send(item.channel, item.channel === 'chat:diff' ? { ...item.payload, replayed: true } : item.payload)
+  if (job.timeline) target.send('chat:phase', { requestId: job.id, ...job.timeline.current, revision: job.cursor })
+  const { pendingReply: _intent, ...snapshot } = job
+  target.send('chat:job-snapshot', { requestId: job.id, job: snapshot })
   // Reattach to the host-owned result; never reconstruct or append a reply in UI.
   const terminal = [...job.events].reverse().find(item =>
     ['chat:done','chat:error'].includes(item.channel) && item.payload.reply)

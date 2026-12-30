@@ -1,5 +1,5 @@
 import { displayModelRef } from '@/shared/legacy-model-ref'
-import { canRestoreChatJob } from '@/shared/chat-jobs'
+import { chatRestoreAction } from '@/shared/chat-jobs'
 import { CONNECT_MODEL_MESSAGE } from '@/shared/model-setup'
 import { taskActionSummary } from '@/shared/task-contract'
 import { taskPhaseLabels } from '@/shared/task-timeline'
@@ -23,7 +23,7 @@ import type {
   ModelInfo,
   SkillRecord
 } from '@/shared/settings-schema'
-import { reduceRequestStream, requestStream } from '@/shared/request-stream'
+import { RequestLifecycle, reduceRequestStream, requestStream } from '@/shared/request-stream'
 import { finalizePostedAnswer, upsertTerminalReply } from '@/shared/posted-answer'
 import type { OpenTab } from '@/features/editor/EditorArea'
 import type {
@@ -162,7 +162,7 @@ export function useChatSession({
   const pendingDiffsRef = useRef(pendingDiffs)
   pendingDiffsRef.current = pendingDiffs
   const [activeCheckpointId, setActiveCheckpointId] = useState<string | null>(null)
-  const completedRequestsRef = useRef(new Set<string>())
+  const lifecycle = useRef(new RequestLifecycle())
   const typedPhaseRequestRef = useRef<string | null>(null)
   const currentPhaseRef = useRef<string>('')
   const currentStatusRef = useRef('')
@@ -200,6 +200,20 @@ export function useChatSession({
       requestIdRef.current = null
       lastRequestIdRef.current = null
       stream.current = requestStream(null)
+      typedPhaseRequestRef.current = null
+      currentPhaseRef.current = ''
+      currentStatusRef.current = ''
+      lastToolRef.current = ''
+      routeMetaRef.current = {}
+      taskSummaryRef.current = null
+      changedFiles.current.clear()
+      imageAssetsRef.current = []
+      delegationsRef.current = []
+      setDelegations([])
+      setRouteLabel(null)
+      setLiveSessionSteps([])
+      setAgentStatus(null)
+      setChatError(null)
       setPendingQuestion(null)
       setPendingApprovals((current) => current.filter((approval) => approval.kind === 'mcp'))
       setToolActivity([])
@@ -214,47 +228,42 @@ export function useChatSession({
     void window.ide
       .getLatestChatJob(selectedThread)
       .then(async (job) => {
-        if (
-          cancelled ||
-          (activeThreadRef.current?.id ?? null) !== selectedThread ||
-          !job ||
-          !canRestoreChatJob(job, { threadId: selectedThread, workspacePath }, {
-            activeId: requestIdRef.current,
-            lastIdAtLookup,
-            lastId: lastRequestIdRef.current,
-            terminal: completedRequestsRef.current.has(job.id)
-          })
-        )
-          return
+        if (cancelled || !job || (activeThreadRef.current?.id ?? null) !== selectedThread) return
+        const action = chatRestoreAction(job, { threadId: selectedThread, workspacePath }, {
+          activeId: requestIdRef.current,
+          lastIdAtLookup,
+          lastId: lastRequestIdRef.current,
+          terminal: lifecycle.current.get(job.id)?.stage === 'terminal'
+        })
+        if (action === 'ignore') return
         if (job.persistenceError) setChatError(job.persistenceError)
-        if (job.status !== 'running' && job.status !== 'queued') {
+        if (action === 'refresh' || (job.status !== 'running' && job.status !== 'queued')) {
+          lifecycle.current.advance(job.id, 'terminal')
           if (
             job.threadId &&
-            (job.answer || job.status === 'stopped' || job.status === 'incomplete') &&
             !activeThreadRef.current?.messages.some(
               (message) => message.id === `${job.id}:assistant`
             )
           ) {
-            const saved = await window.ide.appendChatMessage(
-              job.threadId,
-              {
-                id: `${job.id}:assistant`,
-                role: 'assistant',
-                content: job.answer,
-                contextResult: { taskId: job.id, terminal: job.status, projectRoot: null, changedFiles: [] },
-                createdAt: Date.parse(job.updatedAt),
-                model: job.model ?? undefined
-              },
-              job.model ?? undefined,
-              job.workspacePath
-            )
-            if (!cancelled && activeThreadRef.current?.id === saved.id) {
+            // Only the host can commit a reply. A streamed answer lacks the
+            // terminal evidence and may already have been removed by a rewind.
+            const saved = await window.ide.getChat(job.threadId)
+            if (saved && !cancelled && activeThreadRef.current?.id === saved.id &&
+                !requestIdRef.current && lastRequestIdRef.current === lastIdAtLookup &&
+                saved.messages.some(message => message.id === job.id + ':assistant')) {
               const merged = mergeChatTail(activeThreadRef.current, saved)
               activeThreadRef.current = merged
               setActiveThread(merged)
             }
           }
           return
+        }
+        if (job.timeline) lifecycle.current.phase(job.id, job.timeline.current.phase, job.cursor)
+        else lifecycle.current.advance(job.id, job.status, job.cursor)
+        const restoredPhase = lifecycle.current.get(job.id)?.phase
+        if (restoredPhase) {
+          typedPhaseRequestRef.current = job.id
+          currentPhaseRef.current = restoredPhase
         }
         if (job.interactions) {
           setPendingApprovals(job.interactions.approvals)
@@ -310,36 +319,34 @@ export function useChatSession({
           }
         }
         setToolActivity([...restoredTools.values()])
-        for (const checkpointId of new Set(
-          [...restoredDiffs.values()].map((d) => d.checkpointId)
-        )) {
-          const receipts = await window.ide.checkpointReview(checkpointId).catch((error) => {
-            if (!cancelled && requestIdRef.current === job.id) setChatError(String(error))
-            return []
-          })
-          for (const [key, diff] of restoredDiffs) {
-            const receipt =
-              diff.checkpointId === checkpointId
-                ? receipts.find((r) => r.opIndex === diff.opIndex)
-                : undefined
-            if (receipt)
-              restoredDiffs.set(key, {
-                ...diff,
-                status: receipt.status === 'conflicted' ? 'pending' : receipt.status,
-                conflict: receipt.reason
-              })
-          }
-        }
-        if (cancelled || requestIdRef.current !== job.id) return
         setPendingDiffs([...restoredDiffs.values()])
         setActiveCheckpointId(restoredCheckpoint)
         setAnswerBuffer(stream.current.answer)
         setThinkingBuffer(stream.current.thinking)
         setReasoningBuffer(stream.current.reasoning)
         setAgentStatus(
-          job.timeline ? taskPhaseLabels[job.timeline.current.phase] : job.statusText || 'Working…'
+          restoredPhase ? taskPhaseLabels[restoredPhase] : job.statusText || 'Working…'
         )
         setStreaming(true)
+        // Install the snapshot before awaiting receipts. Live updates can now
+        // advance any field without an older snapshot replacing it afterwards.
+        for (const checkpointId of new Set([...restoredDiffs.values()].map(d => d.checkpointId))) {
+          const receipts = await window.ide.checkpointReview(checkpointId).catch((error) => {
+            if (!cancelled && requestIdRef.current === job.id) setChatError(String(error))
+            return []
+          })
+          if (cancelled || requestIdRef.current !== job.id) return
+          setPendingDiffs(current => current.map(diff => {
+            if (diff.checkpointId !== checkpointId || diff.status !== 'pending' ||
+                restoredDiffs.get(`${checkpointId}:${diff.opIndex}:${diff.path}`) !== diff) return diff
+            const receipt = receipts.find(r => r.opIndex === diff.opIndex)
+            return receipt ? {
+              ...diff,
+              status: receipt.status === 'conflicted' ? 'pending' : receipt.status,
+              conflict: receipt.reason
+            } : diff
+          }))
+        }
       })
       .catch(() => undefined)
     return () => {
@@ -454,6 +461,7 @@ export function useChatSession({
       lastToolRef.current = ''
       requestIdRef.current = requestId
       stream.current = requestStream(requestId)
+      lifecycle.current.advance(requestId, 'queued')
       requestThreadIdRef.current = null
       requestWorkspacePathRef.current = workspacePath
       lastRequestIdRef.current = requestId
@@ -855,6 +863,7 @@ export function useChatSession({
         const next = reduceRequestStream(stream.current, { ...event, type })
         if (next === stream.current) return
         stream.current = next
+        if (type === 'answer') lifecycle.current.advance(event.requestId, 'partial')
         schedulePaint()
       }
     const offThinking = window.ide.onChatThinking(receive('thinking'))
@@ -924,13 +933,13 @@ export function useChatSession({
         return next
       })
     })
-    const offDiff = window.ide.onChatDiff(({ requestId, diff }) => {
+    const offDiff = window.ide.onChatDiff(({ requestId, diff, replayed }) => {
       if (requestId !== requestIdRef.current) return
       for (const path of diff.path.split(' → ')) changedFiles.current.add(path.replace(/\\/g, '/'))
       setActiveCheckpointId(diff.checkpointId)
       const autoKeep = Boolean(settingsRef.current?.agent.autoKeepDiffs)
       // Auto-keep: skip review UI entirely (edits are already on disk).
-      if (autoKeep) {
+      if (autoKeep && !replayed) {
         void window.ide
           .decideCheckpointReview({
             checkpointId: diff.checkpointId,
@@ -970,7 +979,7 @@ export function useChatSession({
         .catch((error) => {
           if (requestId === requestIdRef.current) setChatError(String(error))
         })
-      if (workspacePath && diff.op !== 'binary') {
+      if (!replayed && workspacePath && diff.op !== 'binary') {
         void openFile(joinWorkspacePath(workspacePath, diff.path)).catch(() => undefined)
       }
     })
@@ -1052,7 +1061,8 @@ export function useChatSession({
         }
       }, 400)
     })
-    const offPhase = window.ide.onChatPhase(({ requestId, phase, reason, queuePosition }) => {
+    const offPhase = window.ide.onChatPhase(({ requestId, phase, reason, queuePosition, revision }) => {
+      if (!lifecycle.current.phase(requestId, phase, revision)) return
       if (requestId !== requestIdRef.current) return
       typedPhaseRequestRef.current = requestId
       currentPhaseRef.current = phase
@@ -1135,10 +1145,8 @@ export function useChatSession({
     // Reconcile old snapshots without touching the active request's buffers or status.
     const reconcileLateReply = (requestId: string, reply?: ChatMessage) => {
       const recent = recentRequestsRef.current.get(requestId)
-      if (!recent || recent.workspacePath !== workspacePath || !reply || completedRequestsRef.current.has(requestId)) return
-      completedRequestsRef.current.add(requestId)
-      if (completedRequestsRef.current.size > 200)
-        completedRequestsRef.current.delete(completedRequestsRef.current.values().next().value!)
+      if (!lifecycle.current.advance(requestId, 'terminal')) return
+      if (!recent || recent.workspacePath !== workspacePath || !reply) return
       if (activeThreadRef.current?.id === recent.threadId) {
         const merged = upsertTerminalReply(activeThreadRef.current, reply)
         activeThreadRef.current = merged
@@ -1152,10 +1160,7 @@ export function useChatSession({
         reconcileLateReply(requestId, reply)
         return
       }
-      if (completedRequestsRef.current.has(requestId)) return
-      completedRequestsRef.current.add(requestId)
-      if (completedRequestsRef.current.size > 200)
-        completedRequestsRef.current.delete(completedRequestsRef.current.values().next().value!)
+      if (!lifecycle.current.advance(requestId, 'terminal')) return
       lastTerminalWasErrorRef.current = false
       if (blockedReason && requestId === requestIdRef.current && lastTurnRef.current) setBlockedRetry({ threadId: lastTurnRef.current.threadId, reason: blockedReason })
       if (paintRaf.current) {
@@ -1211,11 +1216,8 @@ export function useChatSession({
         reconcileLateReply(requestId, reply)
         return
       }
-      if (completedRequestsRef.current.has(requestId)) return
-      completedRequestsRef.current.add(requestId)
+      if (!lifecycle.current.advance(requestId, 'terminal')) return
       lastTerminalWasErrorRef.current = true
-      if (completedRequestsRef.current.size > 200)
-        completedRequestsRef.current.delete(completedRequestsRef.current.values().next().value!)
       if (paintRaf.current) { cancelAnimationFrame(paintRaf.current); paintRaf.current = 0 }
       const threadId = requestThreadIdRef.current
       const meta = routeMetaRef.current

@@ -44,6 +44,40 @@ describe('reference-first file requests', () => {
     writeFileSync(join(root, 'auth.ts'), 'edited externally')
     expect(resume().requested?.state).toBe('needs-reference')
   })
+  it('retains the first request and checks every original file after two restarts', () => {
+    const root = workspace()
+    const text = 'Create auth.ts, search.ts and confirm.ts'
+    const first = createTaskContract({ workspacePath: root, text, plan: plan() })
+    const stop = (task: typeof first, name: string) => {
+      writeFileSync(join(root, name), 'done')
+      return parsePersistedTask(JSON.parse(JSON.stringify(completeChatTurnTask(task, {
+        answer: 'Stopped', changedFiles: [name], terminal: 'stopped'
+      }))))
+    }
+    const resume = (priorTask: typeof first) => createTaskContract({
+      workspacePath: root, text: 'Continue the remaining files.', plan: plan(), priorTask
+    })
+    const second = resume(stop(first, 'auth.ts'))
+    const interrupted = stop(second, 'search.ts')
+    const third = resume(interrupted)
+    const other = createTaskContract({ workspacePath: root, threadId: 'different',
+      text: 'Continue the remaining files.', plan: plan(), priorTask: interrupted })
+    expect(other.authority.edit).toBe(false)
+    const ask = createTaskContract({ workspacePath: root, text: 'Continue the remaining files.',
+      plan: { ...plan(), mode: 'ask' }, priorTask: interrupted })
+    expect(ask.authority.edit).toBe(false)
+    expect(third.requested?.targetFiles).toEqual(['confirm.ts'])
+    expect(third.interpretation?.obligations.find(item => item.id === 'resume-file-requirements')?.text)
+      .toContain(text)
+    const gateway = new TaskToolGateway(third)
+    for (const path of ['auth.ts', 'search.ts'])
+      expect(gateway.authorize(root, { name: 'write_file', args: { path }, raw: '' })).toContain('outside the remaining')
+    expect(gateway.authorize(root, { name: 'write_file', args: { path: 'confirm.ts' }, raw: '' })).toBeNull()
+    writeFileSync(join(root, 'auth.ts'), 'externally modified')
+    expect(resume(interrupted).authority.edit).toBe(false)
+    expect(resume(interrupted).requested?.state).toBe('needs-reference')
+  })
+
   it('resumes only the missing file from an incomplete three-file task', () => {
     const root = workspace()
     const previous = createTaskContract({ workspacePath: root, text: 'Create auth.ts, search.ts and confirm.ts', plan: plan() })

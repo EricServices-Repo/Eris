@@ -13,6 +13,12 @@ export type ChatActivity = Pick<ChatJobSnapshot,
 export type ChatJobSnapshot = {
   id: string
   submissionDigest?: string
+  pendingReply?: {
+    version: 1
+    userSequence: number
+    userCreatedAt: number
+    reply: import('./settings-schema').ChatMessage
+  }
   cursor?: number
   streamSequence?: number
   persistenceError?: string
@@ -50,11 +56,12 @@ export type ChatJobSnapshot = {
 }
 
 /** Only an idle, unchanged renderer slot can adopt a stored request snapshot. */
-export function canRestoreChatJob(
+export function chatRestoreAction(
   job: Pick<ChatJobSnapshot, 'id' | 'threadId' | 'workspacePath'>,
   scope: { threadId: string | null; workspacePath: string | null },
   slot: { activeId: string | null; lastIdAtLookup: string | null; lastId: string | null; terminal: boolean }
-): boolean {
-  return job.threadId === scope.threadId && job.workspacePath === scope.workspacePath &&
-    !slot.activeId && slot.lastId === slot.lastIdAtLookup && !slot.terminal
+): 'ignore' | 'refresh' | 'restore' {
+  if (job.threadId !== scope.threadId || job.workspacePath !== scope.workspacePath ||
+      slot.activeId || slot.lastId !== slot.lastIdAtLookup) return 'ignore'
+  return slot.terminal ? 'refresh' : 'restore'
 }

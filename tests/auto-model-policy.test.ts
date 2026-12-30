@@ -342,6 +342,14 @@ describe('workspace local-only ceiling', () => {
     expect(workspaceLocalityViolation(s, 'local:qwen-coder')).toBeUndefined()
     expect(workspaceLocalityViolation(s, 'auto-any')).toBeUndefined()
   })
+  it('enforces the workspace ceiling independently of the routing profile', () => {
+    const s = settings()
+    s.agent.routing.profile = 'auto'
+    s.agent.routing.workspaceLocalOnly = true
+    expect(executionPolicy(s, 'auto-any')).toBe('auto-local')
+    expect(executionPolicy(s, 'auto')).toBe('auto-local')
+    expect(executionPolicy(s, 'local:coder')).toBe('fixed')
+  })
   it('turns Auto (any) into local-only selection with a stated reason', async () => {
     const s = settings()
     s.agent.routing.profile = 'local'

@@ -571,7 +571,7 @@ export class ChatDatabase {
   journalRead(id: string, ref: string, projectRoot?: string | null) {
     return readJournal(this.db, id, ref, this.contextControls(id), projectRoot)
   }
-  append(id: string, message: ChatMessage, model?: string): ChatThread {
+  append(id: string, message: ChatMessage, model?: string, anchor?: { sequence: number; createdAt: number }): ChatThread {
     return this.transaction(() => {
       const header = this.db.prepare('SELECT * FROM conversations WHERE id = ?').get(id) as
         Header | undefined
@@ -580,6 +580,19 @@ export class ChatDatabase {
         this.db.prepare('SELECT 1 FROM messages WHERE threadId = ? AND id = ?').get(id, message.id)
       )
         return this.get(id, { limit: 60 })!
+      // Check the durable high-water mark as well as the tail. A rewind can expose
+      // the same user turn after an already committed answer has been removed.
+      if (anchor) {
+        const task = message.contextResult?.taskId
+        const tail = this.db.prepare(
+          "SELECT id,contextSequence,json_extract(body,'$.role') AS role,json_extract(body,'$.createdAt') AS createdAt FROM messages WHERE threadId=? AND ordinal=?"
+        ).get(id, header.messageCount - 1)
+        if (!task || message.role !== 'assistant' || message.id !== task + ':assistant' ||
+          !tail || tail.id !== task + ':user' || tail.role !== 'user' ||
+          tail.createdAt !== anchor.createdAt || tail.contextSequence !== anchor.sequence ||
+          header.contextSequence !== anchor.sequence)
+          throw new Error('The conversation changed before the reply could be saved.')
+      }
       this.db
         .prepare(
           'INSERT INTO messages(threadId,ordinal,id,body,contextSequence) VALUES (?,?,?,?,?)'

@@ -1,4 +1,4 @@
-import { requestStream, reduceRequestStream } from '../src/shared/request-stream'
+import { RequestLifecycle, requestStream, reduceRequestStream } from '../src/shared/request-stream'
 import { randomUUID } from 'crypto'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -11,7 +11,7 @@ import {
   markChatJobRunning,
   recordChatJobEvent
 } from '../electron/main/services/chat-job-controller'
-import { chatPublisher } from '../electron/main/services/chat-events'
+import { chatPublisher, replayChatJob } from '../electron/main/services/chat-events'
 
 /** What the renderer would receive. */
 function renderer() {
@@ -38,6 +38,18 @@ async function admitted() {
 }
 
 describe('terminal chat jobs stay terminal (#303)', () => {
+  it('marks replayed diffs as observations and hides the uncommitted reply', async () => {
+    const id = await admitted()
+    recordChatJobEvent(id, 'chat:diff', { requestId: id, diff: { checkpointId: 'c', opIndex: 1 } })
+    const { sent, target } = renderer()
+    replayChatJob({ ...getChatJob(id)!, pendingReply: { version: 1, userSequence: 1, userCreatedAt: 1,
+      reply: { id: id + ':assistant', role: 'assistant', content: 'unsaved', createdAt: 2 } } }, target())
+    expect(sent.find(([channel]) => channel === 'chat:diff')?.[1]).toMatchObject({ requestId: id, replayed: true })
+    expect(sent.find(([channel]) => channel === 'chat:job-snapshot')?.[1].job).not.toHaveProperty('pendingReply')
+    finishChatJob(id, 'stopped')
+    await flushChatJobs()
+  })
+
   it('keeps heartbeats transient while updating activity and rejects them after terminal state (#511)', async () => {
     const id = await admitted()
     const before = getChatJob(id)!
@@ -230,5 +242,29 @@ it('limits chat summaries to the selected workspace and omits private transcript
   expect(item).not.toHaveProperty('answer')
   expect(item).not.toHaveProperty('events')
   finishChatJob(id, 'done')
+  await flushChatJobs()
+})
+
+it('keeps phase revisions separate across tabs and fences a late lookup after termination', async () => {
+  const ledger = new RequestLifecycle()
+  const id = await admitted()
+  const { sent, target } = renderer()
+  const publish = chatPublisher(id, target)
+  publish('chat:phase', { requestId: id, phase: 'queued' })
+  publish('chat:phase', { requestId: id, phase: 'approval' })
+  const revision = Number(sent[1][1].revision)
+  expect(revision).toBeGreaterThan(Number(sent[0][1].revision))
+  expect(ledger.phase(id, 'approval', revision)).toBe(true)
+  expect(ledger.phase(id, 'queued', Number(sent[0][1].revision))).toBe(false)
+  expect(ledger.advance(id, 'partial')).toBe(false)
+  expect(ledger.get(id)?.stage).toBe('awaiting-user')
+  expect(ledger.phase('other', 'queued', 1)).toBe(true)
+  expect(ledger.phase(id, 'generating', revision + 1)).toBe(true)
+  expect(ledger.advance(id, 'partial')).toBe(true)
+  expect(ledger.advance(id, 'terminal')).toBe(true)
+  expect(ledger.advance(id, 'terminal')).toBe(false)
+  expect(ledger.phase(id, 'generating', revision + 2)).toBe(false)
+  expect(ledger.get('other')?.stage).toBe('queued')
+  publish('chat:done', { requestId: id })
   await flushChatJobs()
 })

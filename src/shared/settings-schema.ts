@@ -434,6 +434,7 @@ export interface FileEntry {
 }
 
 export interface ModelInfo {
+  locality?: import('./model-destination').ModelLocality
   provider?: string
   name: string
   size?: number
