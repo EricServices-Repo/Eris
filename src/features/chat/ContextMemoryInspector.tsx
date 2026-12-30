@@ -34,6 +34,7 @@ export function ContextMemoryInspector({
     [busy, setBusy] = useState(false)
   const requests = useInspectorRequests(JSON.stringify([workspacePath, threadId]))
   const close = () => {
+    if (editing) setNote('')
     requests.invalidate()
     setBusy(false)
     setOpen(false)
@@ -74,8 +75,20 @@ export function ContextMemoryInspector({
   }
   const controls = snapshot?.controlsAvailable ? snapshot.controls : undefined
   const [facts, setFacts] = useState<ProjectFact[]>([])
+  const [editing, setEditing] = useState<ProjectFact | null>(null)
+  useEffect(() => {
+    draftRevision.current++
+    setNote('')
+    setQuery('')
+    setSnapshot(null)
+    setBusy(false)
+    setOpen(false)
+  }, [workspacePath, threadId])
+  const factGeneration = useRef(0)
   const [factError, setFactError] = useState('')
   useEffect(() => {
+    const generation = ++factGeneration.current
+    setEditing(null)
     setFactError('')
     setFacts([])
     if (!open || !workspacePath) return
@@ -83,22 +96,28 @@ export function ContextMemoryInspector({
     // Facts are an extra here: failing to list them must never take recall controls down.
     Promise.resolve()
       .then(() => window.ide.listProjectFacts())
-      .then((rows) => current && setFacts(rows.filter((fact) => fact.status === 'active')))
-      .catch((error) => { if (current) setFactError(String(error)) })
+      .then((rows) => current && generation === factGeneration.current && setFacts(rows.filter((fact) => fact.status === 'active')))
+      .catch((error) => { if (current && generation === factGeneration.current) setFactError(String(error)) })
     return () => {
       current = false
     }
-  }, [open, workspacePath])
+  }, [open, workspacePath, threadId])
   const changeFact = async (work: () => Promise<unknown>) => {
+    const generation = ++factGeneration.current
     setBusy(true)
     setFactError('')
     try {
-      await work()
-      setFacts((await window.ide.listProjectFacts()).filter((fact) => fact.status === 'active'))
+      const changed = await work()
+      if (generation !== factGeneration.current) return
+      const rows = await window.ide.listProjectFacts()
+      if (generation !== factGeneration.current) return
+      setFacts(rows.filter(fact => fact.status === 'active'))
+      if (changed === false) setFactError('This fact was already changed. The list has been refreshed.')
+      setEditing(null)
     } catch (e) {
-      setFactError(String(e))
+      if (generation === factGeneration.current) setFactError(String(e))
     } finally {
-      setBusy(false)
+      if (generation === factGeneration.current) setBusy(false)
     }
   }
   const sendState = (id: string) => {
@@ -272,17 +291,25 @@ export function ContextMemoryInspector({
                 if (controls && note.trim()) {
                   const submittedRevision = draftRevision.current
                   const submittedText = note.trim()
+                  const replacing = editing
+                  const pinId = crypto.randomUUID()
+                  const generation = factGeneration.current
                   void refresh({
                     ...controls,
-                    pinned: [...controls.pinned, { id: crypto.randomUUID(), text: submittedText }]
+                    pinned: [...controls.pinned, { id: pinId, text: submittedText }]
                   }).then((saved) => {
-                    if (saved && draftRevision.current === submittedRevision) setNote('')
+                    if (!saved || generation !== factGeneration.current) return
+                    if (draftRevision.current === submittedRevision) setNote('')
+                    if (replacing) {
+                      setEditing(null)
+                      void changeFact(() => window.ide.promoteProjectFact({ threadId, pinId, supersedes: replacing.id }))
+                    }
                   })
                 }
               }}
             >
               <label>
-                Pin an important note
+                {editing ? 'Edit this project fact and save a new pinned note' : 'Pin an important note'}
                 <textarea
                   value={note}
                   onChange={(e) => {
@@ -296,8 +323,12 @@ export function ContextMemoryInspector({
                 className="btn"
                 disabled={busy || !controls || !note.trim() || controls.pinned.length >= 100}
               >
-                Pin note
+                {editing ? 'Pin and replace project fact' : 'Pin note'}
               </button>
+              {editing && <button type="button" className="btn" disabled={busy} onClick={() => {
+                setEditing(null)
+                setNote('')
+              }}>Cancel edit</button>}
             </form>
             <ul>
               {controls?.pinned.map((p) => (
@@ -318,7 +349,7 @@ export function ContextMemoryInspector({
                   {workspacePath && !facts.some((fact) => fact.text === p.text) && (
                     <button
                       className="btn"
-                      disabled={busy}
+                      disabled={busy || !!editing}
                       onClick={() =>
                         void changeFact(() =>
                           window.ide.promoteProjectFact({ threadId, pinId: p.id })
@@ -333,7 +364,7 @@ export function ContextMemoryInspector({
                     !facts.some((fact) => fact.text === p.text) && (
                       <select
                         aria-label="Replace a project fact with this note"
-                        disabled={busy}
+                        disabled={busy || !!editing}
                         value=""
                         onChange={(e) => {
                           const supersedes = e.target.value
@@ -359,16 +390,19 @@ export function ContextMemoryInspector({
               <>
                 <h3>Project facts</h3>
                 <p>
-                  You approved these for every chat in this project. To change one, pin the
-                  corrected note and choose the fact it replaces; the old fact stops being used.
+                  Changes apply to every chat in this project. Editing saves a new pin. Revoking a fact leaves the original pin in its conversation.
                 </p>
                 <ul>
                   {facts.map((fact) => (
                     <li key={fact.id}>
                       {fact.text}
+                      <button className="btn" disabled={busy || !!editing || !!note || !controls} onClick={() => {
+                        setEditing(fact)
+                        setNote(fact.text)
+                      }}>Edit fact</button>
                       <button
                         className="btn"
-                        disabled={busy}
+                        disabled={busy || !!editing}
                         onClick={() => void changeFact(() => window.ide.revokeProjectFact(fact.id))}
                       >
                         Revoke

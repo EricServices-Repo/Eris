@@ -1,3 +1,4 @@
+import { handoffSummary } from '../shared/handoff-replay'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type {
@@ -114,6 +115,7 @@ function App() {
   const [selected, setSelected] = useState(0)
   const [detail, setDetail] = useState<DevResult | null>(null)
   const [context, setContext] = useState(8192)
+  const [handoffReport, setHandoffReport] = useState('')
   const [memoryMode, setMemoryMode] = useState<'independent' | 'stateful' | 'pressure'>(
     'independent'
   )
@@ -411,6 +413,24 @@ function App() {
           selected model and the explicit budgets below. Host commands remain blocked; correctness
           stays unresolved until independently reviewed.
         </p>
+        <details>
+          <summary>Inspect isolated handoff replay</summary>
+          <label>Scripted report from the agents qualification run
+            <input type="file" accept=".json" onChange={async event => {
+              const file = event.currentTarget.files?.[0]
+              if (!file) return
+              try {
+                if (file.size > 2_000_000) throw Error()
+                const result = handoffSummary(JSON.parse(await file.text()))
+                setHandoffReport(result.failures.length ? 'Invalid replay. ' + result.failures.join(' ').slice(0, 500)
+                  : 'Scripted · ' + result.attempts + ' attempts · ' + result.calls + ' model calls · ' +
+                    result.children + ' children (' + result.completed + ' completed, ' + result.blocked +
+                    ' blocked, ' + result.failed + ' failed, ' + result.stopped + ' stopped)')
+              } catch { setHandoffReport('Select a valid handoff-replay.json report under 2 MB.') }
+            }} />
+          </label>
+          <output>{handoffReport}</output>
+        </details>
         <label>
           Memory testing{' '}
           <select

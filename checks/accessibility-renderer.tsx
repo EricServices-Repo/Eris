@@ -44,7 +44,7 @@ function Fixture() {
   const [modal, setModal] = useState(false),
     [palette, setPalette] = useState(false),
     [pending, setPending] = useState(false)
-  const [memoryNamespace, setMemoryNamespace] = useState<string | null>(null)
+  const [memoryNamespace, setMemoryNamespace] = useState<string | null>('project-fixture')
   changeMemoryNamespace = setMemoryNamespace
   open = setModal
   nested = setPalette
@@ -98,8 +98,21 @@ function key(node: Element, key: string, shiftKey = false) {
 }
 window.accessibilityCheck = async () => {
   let controls = emptyMemoryControls()
+  let projectFacts: import('../src/shared/project-facts').ProjectFact[] = []
   window.ide = {
     ...window.ide,
+    listProjectFacts: async () => projectFacts,
+    promoteProjectFact: async ({ threadId, pinId, supersedes }) => {
+      const pin = controls.pinned.find(p => p.id === pinId)!
+      const fact = { id: crypto.randomUUID(), text: pin.text, status: 'active' as const, promotedAt: Date.now(),
+        provenance: { kind: 'user-promoted' as const, threadId, pinId } }
+      projectFacts = [...projectFacts.filter(item => item.id !== supersedes), fact]
+      return fact
+    },
+    revokeProjectFact: async id => {
+      projectFacts = projectFacts.filter(item => item.id !== id)
+      return true
+    },
     inspectContextMemory: async (input) => {
       controls = input.controls ?? controls
       return {
@@ -231,6 +244,21 @@ window.accessibilityCheck = async () => {
     'Source exclusion refreshes preview'
   )
   await (await import('./context-pin-draft-check')).checkPinDraftRetention(memory)
+  const factButton = (label: string) => [...memory.querySelectorAll('button')].find(b => b.textContent === label)!
+  factButton('Use in all chats in this project').click()
+  await tick()
+  factButton('Edit fact').click()
+  await tick()
+  const editor = memory.querySelector('textarea')!
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, 'Updated fact')
+  editor.dispatchEvent(new Event('input', { bubbles: true }))
+  await tick()
+  factButton('Pin and replace project fact').click()
+  await tick()
+  assert(projectFacts.length === 1 && projectFacts[0]?.text === 'Updated fact', 'Editing supersedes only the selected fact')
+  factButton('Revoke').click()
+  await tick()
+  assert(!projectFacts.length && !memory.textContent?.includes('Edit fact'), 'Revoke refreshes active facts')
   key(document.activeElement!, 'Escape')
   await tick()
   assert(

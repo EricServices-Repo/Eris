@@ -1,3 +1,4 @@
+import { providerInfill } from './provider-infill'
 import { isLegacyModelRef } from '../../../src/shared/legacy-model-ref'
 import { usesModelMaximum } from '../../../src/shared/model-capability-profile'
 import { recordNativeLatency } from './model-latency'
@@ -61,6 +62,7 @@ import { isErisCloudConnection, isErisCloudModelRef, providerModelId } from '../
 export type { NativeToolCall, OpenAIToolDef }
 
 export type StreamModelChatOptions = {
+  previewFrame?: string
   settings: AppSettings
   model: string
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string } | ChatRequestMessage>
@@ -588,6 +590,22 @@ export async function* streamProviderChat(
     const directOllama = isOllamaConnection(connection) && !isErisCloudConnection(connection)
     if (windowRequest.modelMaximum && (numCtx !== null || directOllama) && numCtx !== windowRequest.requested)
       throw new Error(`Maximum context for ${model} changed before dispatch. Retry after refreshing the model metadata.`)
+    // Only recognized infill families on a user-owned connection support suffix completion.
+    if (options.infill && !isErisCloudConnection(connection) &&
+        /(?:qwen[\d.]*[-_:]coder|starcoder|deepseek[-_:]coder|codestral|codellama)/i.test(model) &&
+        compiled.some(message => typeof message.content === 'string' &&
+          message.content.includes(options.infill!.prefix) && message.content.includes(options.infill!.suffix))) {
+      const insertion = await providerInfill({ baseUrl: connection.baseUrl, apiKey,
+        ollama: directOllama, context: numCtx, model: providerModelId(model),
+        ...options.infill, signal: options.signal })
+      if (insertion) {
+        chunkSeen()
+        outputText += insertion
+        yield insertion
+      }
+      finish()
+      return
+    }
     const streamFor = (window: number | null) =>
       window === null
         ? streamOpenAICompatible
@@ -647,10 +665,12 @@ export async function* streamProviderChat(
           // The provider knows the bare id; `cloud:` is Eris's name for hosted models.
           model: providerModelId(model),
           messages: compiled,
+          previewFrame: destination === 'local' && options.settings.models.capabilityProfiles?.[model]?.vision
+            ? options.previewFrame : undefined,
           temperature: options.temperature,
           maxOutputTokens: capabilities.outputCap,
           signal: options.signal,
-          refuseRedirects: modelDestination(options.settings, model).recallAllowed,
+          refuseRedirects: Boolean(options.previewFrame) || modelDestination(options.settings, model).recallAllowed,
           tools: nativeTools,
           erisCloud: isErisCloudConnection(connection),
           toolChoice: options.toolChoice,

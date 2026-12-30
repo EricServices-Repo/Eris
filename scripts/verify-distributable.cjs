@@ -3,9 +3,13 @@ const { mkdtempSync, rmSync, rmdirSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { basename, join } = require('node:path')
 
-function checkWindows(signature, expected) {
+function checkWindows(signature, expected, now = Date.now()) {
+  const { notBefore, notAfter } = signature
+  if (!Number.isSafeInteger(notBefore) || !Number.isSafeInteger(notAfter) ||
+      notBefore > now || notAfter <= now || signature.codeSigning !== true)
+    throw new Error('Production requires a current Windows code-signing certificate')
   if (!/^[a-f0-9]{40}$/i.test(expected || '') ||
-      signature.status !== 'Valid' || !signature.timestamp ||
+      signature.status !== 'Valid' || signature.timestamp !== true ||
       signature.thumbprint !== expected.toUpperCase())
     throw new Error('Expected a valid timestamped installer from the pinned Windows signer')
 }
@@ -14,7 +18,7 @@ function checkMac(detail, team, entitlements, required) {
   if (!/^[A-Z0-9]{10}$/.test(team || '') ||
       !detail.split(/\r?\n/).includes('TeamIdentifier=' + team) ||
       !/^Authority=Developer ID Application:/m.test(detail) ||
-      !/flags=.*\bruntime\b/.test(detail) || !/^Timestamp=.+/m.test(detail))
+      !/flags=.*\bruntime\b/.test(detail) || !/^Timestamp=(?!none|invalid|unknown)\S.+/im.test(detail))
     throw new Error('Missing Developer ID, team match, timestamp or hardened runtime')
   for (const [key, value] of Object.entries(required)) {
     if (entitlements[key] !== value) throw new Error('Incorrect entitlement ' + key)
@@ -26,10 +30,13 @@ function verifyDistributable(file) {
   if (file.endsWith('.exe')) {
     const result = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       "$ErrorActionPreference='Stop'; $s=Get-AuthenticodeSignature -LiteralPath $env:ERIS_SIGNING_FILE; " +
-      '@{status=$s.Status.ToString(); timestamp=$null -ne $s.TimeStamperCertificate; thumbprint=$s.SignerCertificate.Thumbprint} | ConvertTo-Json -Compress'
+      '$c=$s.SignerCertificate; $eku=$c.Extensions | Where-Object { $_.Oid.Value -eq "2.5.29.37" }; ' +
+      '@{notBefore=([DateTimeOffset]$c.NotBefore).ToUnixTimeMilliseconds(); notAfter=([DateTimeOffset]$c.NotAfter).ToUnixTimeMilliseconds(); ' +
+      'codeSigning=($eku.EnhancedKeyUsages.Value -contains "1.3.6.1.5.5.7.3.3"); status=$s.Status.ToString(); timestamp=$null -ne $s.TimeStamperCertificate; thumbprint=$s.SignerCertificate.Thumbprint} | ConvertTo-Json -Compress'
     ], { encoding: 'utf8', env: { ...process.env, ERIS_SIGNING_FILE: file } })
     return checkWindows(JSON.parse(result), process.env.WINDOWS_SIGNER_THUMBPRINT)
   }
+  if (!/\.(dmg|zip)$/.test(file)) throw new Error('Unsupported release artifact')
   const dmg = file.endsWith('.dmg')
   const dir = mkdtempSync(join(tmpdir(), 'eris-signature-'))
   const app = join(dir, basename(file).startsWith('Eris-Dev-') ? 'Eris-Dev.app' : 'Eris.app')

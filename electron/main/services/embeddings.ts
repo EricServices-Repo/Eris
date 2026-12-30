@@ -1,8 +1,8 @@
 import { isLegacyModelRef } from '../../../src/shared/legacy-model-ref'
 import type { AppSettings } from '../../../src/shared/settings-schema'
-import { HASH_EMBEDDING_SPACE, type EmbeddingSpace } from '../../../src/shared/embedding-space'
+import { sameEmbeddingSpace, HASH_EMBEDDING_SPACE, type EmbeddingSpace } from '../../../src/shared/embedding-space'
 import { resolveConnectionForModel } from './model-catalog'
-import { hashEmbed, normalize } from './hash-embeddings'
+import { hashEmbed, normalize, cosine } from './hash-embeddings'
 export { EMBED_DIMS, tokenize, hashEmbed, normalize, cosine } from './hash-embeddings'
 
 export type EmbeddingResult = {
@@ -62,6 +62,7 @@ export async function embedText(
     transferred = true
     const res = await fetch(url, {
       method: 'POST',
+      redirect: 'error',
       headers,
       signal,
       body: JSON.stringify({ model, input: text.slice(0, 8000) })
@@ -119,5 +120,31 @@ export async function embedText(
     return local(timeout.signal.aborted ? 'timeout' : 'provider-error', transferred)
   } finally {
     clearTimeout(timer)
+  }
+}
+
+/** A short-lived provider index for explicitly approved source content only. */
+export async function rankProviderChunks(query: string, documents: string[], settings: AppSettings,
+  getSecret: (key: string) => string | null, allowed: () => boolean, signal?: AbortSignal) {
+  if (!allowed() || settings.intelligence.embeddingProvider !== 'connection' ||
+      settings.intelligence.remoteEmbeddingPolicy !== 'workspace-content' ||
+      settings.agent.routing.workspaceLocalOnly || !documents.length || documents.length > 12) return null
+  const deadline = AbortSignal.timeout(5000)
+  const combined = signal ? AbortSignal.any([signal, deadline]) : deadline
+  const options = { signal: combined, transfer: 'workspace-content' as const }
+  try {
+    const target = await embedText(query, settings, getSecret, options)
+    if (!target.remoteTransfer || target.fallback) return null
+    const scores: number[] = []
+    for (const text of documents) {
+      if (!allowed()) return null
+      const row = await embedText(text, settings, getSecret, options)
+      if (!row.remoteTransfer || row.fallback || !sameEmbeddingSpace(target.space, row.space)) return null
+      scores.push(cosine(target.vector, row.vector))
+    }
+    return allowed() ? { space: target.space, scores } : null
+  } catch {
+    signal?.throwIfAborted()
+    return null
   }
 }

@@ -30,7 +30,7 @@ import {
 import { userDataRoot } from '../services/paths'
 import type { WorkspaceMeta } from '../../../src/shared/settings-schema'
 import { appState } from '../app-state'
-import { refreshIntelligence } from './shared'
+import { refreshIntelligence, warmSavedCode } from './shared'
 import { getWorkspaceSettings, invalidateResolvedSettingsCache } from '../services/settings'
 import {
   isWorkspaceTrusted,
@@ -202,6 +202,7 @@ export function registerWorkspaceIpc(): void {
   ipcMain.handle('fs:write', (_e, path: string, content: string) => {
     assertRendererPathAllowed(path, 'write')
     writeTextFile(path, content)
+    warmSavedCode(path)
     return true
   })
   ipcMain.handle('fs:pickFiles', async () => {

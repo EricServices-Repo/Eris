@@ -343,14 +343,14 @@ export function settingFields(agentIds: string[], completions: Record<string, st
     {
       cat: 'editor',
       label: 'Cache local code vectors',
-      hint: 'User opt-in for CPU search. Keep derived code vectors on disk across searches. Turn off in user settings to delete all cached vectors.',
+      hint: 'Warm local code vectors when opening a workspace or saving a file and keep them on disk. Turn off in user settings to delete all cached vectors.',
       path: ['intelligence', 'cacheCodeVectors'],
       type: 'boolean'
     },
     {
       cat: 'editor',
       label: 'Embedding provider',
-      hint: 'External embedding utility only. CPU search runs locally.',
+      hint: 'Connection can rank explicit code searches when workspace-content is enabled. Background indexing stays local.',
       path: ['intelligence', 'embeddingProvider'],
       type: 'select',
       options: ['auto', 'local', 'connection']
@@ -365,7 +365,7 @@ export function settingFields(agentIds: string[], completions: Record<string, st
     {
       cat: 'editor',
       label: 'Remote embedding transfer policy',
-      hint: 'Disabled by default. Queries-only may send query text; workspace-content additionally permits source text. Current workspace indexing never transfers files.',
+      hint: 'Disabled by default. Workspace-content permits explicit searches to send the query and up to 12 code chunks to the chosen embedding connection. Local-only tasks stay local.',
       path: ['intelligence', 'remoteEmbeddingPolicy'],
       type: 'select',
       options: ['disabled', 'queries-only', 'workspace-content']

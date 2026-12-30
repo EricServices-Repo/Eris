@@ -26,6 +26,14 @@ async function main() {
   const rank = (excludeId) => workspaceRequest({
     type: 'context-rank', id, dir, key: 'test-fixture', query: 'green', policy, budget: policy, excludeId
   })
+  const small = { ...policy, maxMemoryMiB: 96, maxThreadMiB: 32 }
+  const search = { type: 'context-rank', id, dir, key: 'test-fixture', query: 'green', policy: small,
+    budget: small, explicitSearch: true, semantic: 'collect' }
+  const collected = await workspaceRequest(search)
+  assert.equal(collected.candidates.documents.length, 1)
+  const replay = await workspaceRequest({ ...search, excludeId: message.id,
+    semantic: { digest: collected.candidates.digest, scores: [1] } })
+  assert.equal(replay.result.prompt.text, '')
   const before = await page()
   const firstSelection = await rank()
   assert.ok(firstSelection.owned > 0 && firstSelection.rss > 0)

@@ -1,3 +1,6 @@
+import { rankProviderChunks } from '../embeddings'
+import { contextMemoryStore, sensitive as sensitiveEmbeddingInput } from '../context-memory-store'
+import { modelDestination as embeddingDestination } from '../model-destination'
 import { observedRequirements } from '../requirement-progress'
 import { getResolvedSettings } from '../settings'
 import { retainedSequence } from '../retained-sequence'
@@ -822,9 +825,11 @@ async function* runAgentInternal(options: {
     const source = options.conversationSource
     const allocation = options.settings.agent.retainLocalSequence && source && chatModel.startsWith('local:')
       ? loadedModelFacts(chatModel) : null
-    const lease = allocation && source && options.jobId && !activeDiagnosticsScope()
-      ? retainedSequence.begin(memoryKey(source.root, source.threadId),
-          JSON.stringify([chatModel, allocation.contextSize, 'chat-v1', options.settings.agent.contextMemory]),
+    const sequenceScope = source ? memoryKey(source.root, source.threadId) : undefined
+    const lease = allocation && sequenceScope && options.jobId && !activeDiagnosticsScope()
+      ? retainedSequence.begin(sequenceScope,
+          JSON.stringify([chatModel, allocation.contextSize, 'chat-v2', options.settings.agent.contextMemory,
+            contextMemoryStore.revocationToken(sequenceScope), task.scope.projectRoot, plan.modelExecution?.policy]),
           askMessages.slice(0, -1), releaseLocalChatSession)
       : undefined
     if (!lease) retainedSequence.invalidate()
@@ -2587,6 +2592,7 @@ async function* runAgentInternal(options: {
         for await (const evt of modelStreamWithAbort(streamThinkingText({
           ...options,
           // Retry only the stalled step without a thinking budget. Never change the connection.
+          previewFrame: preview.takeFrame(),
           reasoning: reasoningOnlyReplies && !/gpt-oss/i.test(workerModel) ? 'off' : undefined,
           signal: modelDeadline.signal,
           model: workerModel,
@@ -4090,7 +4096,27 @@ async function* runAgentInternal(options: {
           } else if (call.name === 'semantic_search') {
             const query =
               argString(call.args, 'query') || argString(call.args, 'pattern') || originalUserGoal
+            const config = options.settings.intelligence
+            const allowed = () => {
+              if (activeDiagnosticsScope() || config.embeddingProvider !== 'connection' ||
+                  config.remoteEmbeddingPolicy !== 'workspace-content' || plan.modelExecution?.policy === 'auto-local' ||
+                  embeddingDestination(options.settings, workerModel).recallAllowed) return false
+              const user = getResolvedSettings(null)
+              const current = getResolvedSettings(workspacePath)
+              return [user, current].every(s => !s.agent.routing.workspaceLocalOnly &&
+                s.intelligence.embeddingProvider === 'connection' &&
+                s.intelligence.remoteEmbeddingPolicy === 'workspace-content' &&
+                s.intelligence.embeddingModel === config.embeddingModel &&
+                JSON.stringify(s.models.connections) === JSON.stringify(options.settings.models.connections))
+            }
             const retrieved = await inspectWorkspace(workspacePath, query, 8, {
+              provider: allowed() ? async (q, docs, signal) => {
+                if (sensitiveEmbeddingInput.test(q) || docs.some(doc => sensitiveEmbeddingInput.test(doc))) return null
+                const batch = await rankProviderChunks(q, docs.slice(0, 12), options.settings, options.getSecret, allowed, signal)
+                if (!batch) return null
+                appendTaskEvent(task.taskId, 'embedding-space', { space: batch.space, chunks: batch.scores.length })
+                return docs.map((_, i) => batch.scores[i] ?? -1)
+              } : undefined,
               cpu: options.settings.intelligence.cpuSemanticSearch,
               cacheCode: () => !activeDiagnosticsScope() && options.settings.intelligence.cacheCodeVectors &&
                 getResolvedSettings(workspacePath).intelligence.cacheCodeVectors,

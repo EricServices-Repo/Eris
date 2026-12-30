@@ -836,7 +836,7 @@ describe('second chat admission and terminal events (#529)', () => {
     expect(eventsFor(second).some((event) => event.channel === 'chat:phase' && event.payload.phase === 'routing')).toBe(true)
   })
 
-  it('queues the second chat and ignores late output after stop grace', async () => {
+  it('holds a second writer until the stopped writer settles and ignores late output', async () => {
     vi.useFakeTimers()
     const entered = deferred(), unblock = deferred()
     let calls = 0
@@ -852,10 +852,11 @@ describe('second chat admission and terminal events (#529)', () => {
     await handlers['chat:stop']!({ sender }, first)
     await vi.advanceTimersByTimeAsync(15_000)
     expect(await firstRun).toBe(false)
-    expect(await secondRun).toBe(true)
-    expect(eventsFor(second).some((event) => event.channel === 'chat:phase' && event.payload.phase === 'routing')).toBe(true)
+    expect(calls).toBe(1)
     const count = eventsFor(first).length
     unblock.resolve()
+    expect(await secondRun).toBe(true)
+    expect(eventsFor(second).some((event) => event.channel === 'chat:phase' && event.payload.phase === 'routing')).toBe(true)
     await vi.advanceTimersByTimeAsync(0)
     expect(eventsFor(first)).toHaveLength(count)
     expect(eventsFor(first).some((event) => event.payload.chunk === 'late answer')).toBe(false)

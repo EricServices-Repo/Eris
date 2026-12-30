@@ -38,6 +38,15 @@ async function openai(frames: unknown[], extra: Record<string, unknown> = {}) {
   return { text, reasoning: reasoning.join(''), body: bodies[0]! }
 }
 
+it('uses a real image part only for an explicitly shared preview', async () => {
+  const frames = [{ choices: [{ finish_reason: 'stop' }] }]
+  const sent = await openai(frames, { previewFrame: 'jpeg' })
+  expect(sent.body.messages).toContainEqual(expect.objectContaining({
+    role: 'user', content: expect.arrayContaining([{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,jpeg' } }])
+  }))
+  expect((await openai(frames)).body.messages).toEqual([{ role: 'user', content: 'hi' }])
+})
+
 describe('OpenAI-compatible reasoning', () => {
   it('reads reasoning_content and reasoning deltas without yielding them', async () => {
     const result = await openai([

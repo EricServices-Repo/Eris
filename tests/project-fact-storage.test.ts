@@ -89,7 +89,7 @@ describe('project fact storage (#328)', () => {
   it('bounds history under real churn and keeps the newest of it', () => {
     vi.useFakeTimers()
     const keep = promote('Keep: the API is versioned under /v2')
-    for (let i = 0; i < PROJECT_FACTS_MAX_HISTORY + 50; i++)
+    for (let i = 0; i < PROJECT_FACTS_MAX_HISTORY + 810; i++)
       expect(revoke(promote(`Churn ${i}`).id)).toBe(true)
     let previous = promote('Old naming rule')
     for (let i = 0; i < 50; i++) previous = promote(`Naming rule ${i}`, previous.id)
@@ -104,8 +104,8 @@ describe('project fact storage (#328)', () => {
     expect(ended.some((fact) => fact.text === 'Naming rule 48')).toBe(true)
     expect(ended.find((fact) => fact.text === 'Naming rule 48')?.supersededBy).toBe(previous.id)
     expect(facts.some((fact) => fact.text === 'Churn 0')).toBe(false)
-    expect(facts.some((fact) => fact.text === 'Churn 249')).toBe(true)
-  })
+    expect(facts.some((fact) => fact.text === 'Churn 1009')).toBe(true)
+  }, 30000)
 
   it('still caps active facts after pruning', () => {
     for (let i = 0; i < PROJECT_FACTS_MAX_ACTIVE; i++) promote(`Fact ${i}`)

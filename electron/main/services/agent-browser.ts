@@ -54,6 +54,32 @@ const interact = String.raw`function interact(action, args) {
 export class AgentBrowser {
   private window?: BrowserWindow
   private paused = false
+  private controlRevision = 0
+  private image?: string
+
+  setUserControl(paused: boolean) {
+    this.controlRevision++
+    this.paused = paused
+    this.image = undefined
+  }
+
+  /** One user action authorizes only the frame visible now, never a future navigation. */
+  async shareFrame() {
+    const win = this.window
+    if (!win || this.paused || !this.origin.startsWith('http://')) return
+    const revision = this.controlRevision
+    const frame = await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
+    if (win !== this.window || win.isDestroyed() || revision !== this.controlRevision ||
+        !previewAllows(win.webContents.getURL(), this.origin) || frame.isEmpty()) return
+    const bytes = frame.resize({ width: 768 }).toJPEG(72)
+    if (bytes.length && bytes.length <= 512 * 1024) this.image = bytes.toString('base64')
+  }
+
+  takeFrame() {
+    const image = this.image
+    this.image = undefined
+    return image
+  }
   private origin = ''
   private logs: string[] = []
   private errors: string[] = []
@@ -92,10 +118,11 @@ export class AgentBrowser {
     isolated.webRequest.onErrorOccurred((event) => record(event.method + ' ' + event.error))
     const win = this.window = new BrowserWindow({
       width: 1024, height: 740, show: !this.hidden, title: 'Eris preview',
-      webPreferences: { session: isolated, sandbox: true, contextIsolation: true,
+      webPreferences: { session: isolated, offscreen: this.hidden, sandbox: true, contextIsolation: true,
         nodeIntegration: false, webSecurity: true, webviewTag: false, disableDialogs: true, devTools: false }
     })
     const wc = win.webContents
+    wc.on('did-start-navigation', () => { this.controlRevision++; this.image = undefined })
     wc.setWindowOpenHandler(() => ({ action: 'deny' }))
     wc.on('will-attach-webview', (event) => event.preventDefault())
     wc.on('will-navigate', (event, url) => {
@@ -112,7 +139,11 @@ export class AgentBrowser {
       win.setTitle('Eris preview · ' + target.origin + (this.paused ? ' · User control' : ' · Agent control'))
       win.setMenu(Menu.buildFromTemplate([{
         label: this.paused ? 'Give back' : 'Take over',
-        click: () => { this.paused = !this.paused; update() }
+        click: () => { this.setUserControl(!this.paused); update() }
+      }, {
+        label: 'Share current frame once with local vision model',
+        enabled: !this.paused && target.origin.startsWith('http://'),
+        click: () => { void this.shareFrame().catch(() => undefined) }
       }]))
     }
     update()
@@ -124,7 +155,7 @@ export class AgentBrowser {
       isolated.webRequest.onCompleted(null)
       isolated.webRequest.onErrorOccurred(null)
       void isolated.clearStorageData().catch(() => undefined)
-      if (this.window === win) { this.window = undefined; this.origin = ''; this.paused = false }
+      if (this.window === win) { this.window = undefined; this.origin = ''; this.setUserControl(false) }
     })
     const timeout = setTimeout(() => { if (!win.isDestroyed()) wc.stop() }, 15000)
     try {
@@ -146,6 +177,7 @@ export class AgentBrowser {
     signal?.throwIfAborted()
     if (this.paused) throw new Error('User has taken over the preview')
     if (action === 'browser_open') return this.open(String(args.url), servers, signal)
+    const revision = this.controlRevision
     const wc = this.window?.webContents
     if (!wc || !previewAllows(wc.getURL(), this.origin)) throw new Error('Open a preview first')
     if (this.origin.startsWith('http://') && !this.isManaged(servers)) {
@@ -157,15 +189,19 @@ export class AgentBrowser {
     if (action === 'browser_wait') {
       await new Promise((resolve) => setTimeout(resolve, Math.min(3000, Math.max(0, Number(args.ms) || 0))))
       signal?.throwIfAborted()
+      if (revision !== this.controlRevision) throw new Error('Preview control changed')
       return 'Wait finished'
     }
     const code = '(' + interact + ')(' + JSON.stringify(action) + ',' + JSON.stringify(args) + ')'
     const result = await wc.executeJavaScriptInIsolatedWorld(1001, [{ code }])
+    signal?.throwIfAborted()
+    if (this.paused || this.window?.webContents !== wc) throw new Error('Preview control changed')
     if (typeof result !== 'string') throw new Error('No preview result')
     return action === 'browser_verify' ? previewVerification(result, String(args.text ?? ''), this.errors) : result
   }
 
   close() {
+    this.setUserControl(false)
     if (this.window && !this.window.isDestroyed()) this.window.destroy()
   }
 }
