@@ -8,7 +8,7 @@ import { activeDiagnosticsScope } from './model-transport'
  * Why a verification was skipped. `no-project-check` and `no-tests` mean the project
  * has nothing that could exercise the change; `diagnostics` means checks are disabled.
  */
-export type VerifySkipReason = 'no-project-check' | 'no-tests' | 'diagnostics'
+export type VerifySkipReason = 'no-project-check' | 'no-tests' | 'diagnostics' | 'permission'
 
 export type VerifyResult = {
   ok: boolean

@@ -1,3 +1,4 @@
+import { completionCheckNotes } from '../src/shared/task-contract'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -87,4 +88,20 @@ it('preserves an exit-one configuration error alongside a no-tests line', async 
     stdout: 'No tests found, exiting with code 1', stderr: 'Invalid configuration' })
   const result = await runVerify(root, undefined, { allowInstall: false })
   expect(result.check?.status).toBe('failed')
+})
+
+it('separates syntax, project results and a failed requirement-specific preview', () => {
+  const notes = completionCheckNotes({
+    execution: 'completed', persistence: 'saved', verification: 'passed', assessment: { status: 'not-run' },
+    syntaxCheck: { checked: 2, problems: 0, taskRevision: 2 },
+    projectCheck: { scope: 'project', kind: 'test', command: 'npm test', status: 'passed',
+      taskRevision: 2, testCount: 7, requirementIds: [] },
+    previewCheck: { scope: 'task-preview', kind: 'visible-text', status: 'failed',
+      taskRevision: 2, requirementIds: ['visible-text-line-1'] }
+  })
+  expect(notes).toHaveLength(3)
+  expect(notes[0]).toContain('Syntax and structure checks passed for 2 changed files')
+  expect(notes[1]).toContain('7 tests reported')
+  expect(notes[1]).toContain('targeted check')
+  expect(notes[2]).toContain('Requested visible text check failed')
 })

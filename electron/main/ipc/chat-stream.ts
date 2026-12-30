@@ -663,6 +663,7 @@ export function registerChatStreamIpc(): void {
           let telemetrySteps = 0
           let telemetryMutated = false
           let verifiedAfterLastEdit = false
+          let syntaxCheck: import('../../../src/shared/task-contract').TaskCompletionEvidence['syntaxCheck'] | undefined
           let previewCheck: import('../../../src/shared/task-contract').PreviewCheckEvidence | undefined
           let projectCheck: import('../../../src/shared/task-contract').ProjectCheckEvidence | undefined
           let verificationState: 'passed' | 'failed' | 'not-run' = 'not-run'
@@ -984,11 +985,13 @@ export function registerChatStreamIpc(): void {
               if (evt.type === 'diff' || (evt.type === 'evidence' && evt.evidence.mutated)) {
                 verifiedAfterLastEdit = false
                 verificationState = 'not-run'
+                syntaxCheck = undefined
                 previewCheck = undefined
                 projectCheck = undefined
                 editOwner ??= resolvedModel
                 if (editOwner !== resolvedModel) mixedEditOwners = true
               }
+              if (evt.type === 'syntax-check') syntaxCheck = evt.check
               if (evt.type === 'preview-check') previewCheck = evt.check
               if (evt.type === 'project-check') {
                 projectCheck = evt.check
@@ -1156,6 +1159,7 @@ export function registerChatStreamIpc(): void {
             completionEvidence = {
               execution: runIncomplete ? 'incomplete' : 'completed',
               verification: verificationState,
+              syntaxCheck,
               projectCheck,
               previewCheck,
               assessment: { status: 'not-run' },
@@ -1289,7 +1293,7 @@ export function registerChatStreamIpc(): void {
                 chunk: `${visibleAnswer}${visibleAnswer ? '\n\n' : ''}Stopped. Applied changes: ${memoryFiles.join(', ')}. Remaining work and verification may be incomplete; inspect the files before retrying.`
               })
               if (turnPlan.task) {
-                completionEvidence = { execution: 'incomplete', verification: verificationState,
+                completionEvidence = { execution: 'incomplete', verification: verificationState, syntaxCheck, projectCheck, previewCheck,
                   assessment: { status: 'not-run' }, persistence: contextThreadId ? 'saved' : 'not-required' }
                 try {
                   const stopped = completeChatTurnTask(turnPlan.task, {
@@ -1320,7 +1324,7 @@ export function registerChatStreamIpc(): void {
               return false
             }
             const message = err instanceof Error ? err.message : 'Chat failed'
-            completionEvidence = {execution:'incomplete',verification:verificationState,
+            completionEvidence = {execution:'incomplete',verification:verificationState, syntaxCheck, projectCheck, previewCheck,
               assessment:{status:'not-run'},persistence:contextThreadId ? 'saved' : 'not-required'}
             publish('chat:answer', {requestId,replace:true,
               chunk:`${visibleAnswer}${visibleAnswer ? '\n\n' : ''}Partial response: the request failed before completion.${memoryFiles.length ? ` Applied changes: ${memoryFiles.join(', ')}. Verification and remaining work may be incomplete.` : ''}`})

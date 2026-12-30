@@ -113,6 +113,22 @@ export function previewCheckSummary(check: PreviewCheckEvidence): string {
   return target + ' check ' + check.status + ' in the local preview.'
 }
 
+/** A parser result and a project script must not be presented as UI coverage. */
+export function completionCheckNotes(completion?: TaskCompletionEvidence): string[] {
+  if (!completion) return []
+  const { syntaxCheck, projectCheck, previewCheck } = completion
+  const notes: string[] = []
+  if (syntaxCheck) {
+    if (syntaxCheck.problems)
+      notes.push(`Syntax and structure checks failed or could not finish for ${syntaxCheck.problems} item${syntaxCheck.problems === 1 ? '' : 's'}.`)
+    else if (syntaxCheck.checked)
+      notes.push(`Syntax and structure checks passed for ${syntaxCheck.checked} changed file${syntaxCheck.checked === 1 ? '' : 's'}.`)
+  }
+  if (projectCheck) notes.push(projectCheckSummary(projectCheck))
+  if (previewCheck) notes.push(previewCheckSummary(previewCheck))
+  return notes
+}
+
 export interface ProjectCheckEvidence {
   kind: 'test' | 'typecheck' | 'lint' | 'other'
   command: string
@@ -139,6 +155,7 @@ export interface TaskCompletionEvidence {
   verification: 'passed' | 'failed' | 'not-run'
   projectCheck?: ProjectCheckEvidence
   previewCheck?: PreviewCheckEvidence
+  syntaxCheck?: { checked: number; problems: number; taskRevision: number }
   /** Display hint only. A new turn must revalidate the stored receipt. */
   remainingFileCount?: number
   requirements?: RequirementProgress[]

@@ -421,9 +421,14 @@ describe('chat agent complex smoke test', () => {
     harness.receiptAfterWrite = () => { writes++ }
     harness.replies.push(JSON.stringify({ name: 'tree', path: '.' }), write('calendar'), write('registration'),
       'DONE: Added src/calendar.ts and src/registration.ts. No commands were run.')
-    await drain(runAgentWithWorkspaceTools({ ...next, turnPlan: resumed.plan, mcp: 'off',
+    const continued = await drain(runAgentWithWorkspaceTools({ ...next, turnPlan: resumed.plan, mcp: 'off',
       messages: [{ role: 'user', content: next.text }], temperature: 0 }))
     expect(writes).toBe(2)
+    expect(harness.verifyCalls).toBe(0)
+    expect(lastAnswer(continued)).toContain('does not allow commands')
+    expect(lastAnswer(continued)).toContain('only the syntax')
+    expect(continued).toContainEqual(expect.objectContaining({ type: 'syntax-check',
+      check: expect.objectContaining({ checked: 2, problems: 0 }) }))
     expect(readFileSync(join(workspacePath, 'src/booking.ts'), 'utf8')).toBe(original)
     for (const name of ['calendar', 'registration'])
       expect(readFileSync(join(workspacePath, 'src/' + name + '.ts'), 'utf8')).toBe(JSON.parse(write(name)).content)

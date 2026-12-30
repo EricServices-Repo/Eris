@@ -41,6 +41,7 @@ export type AgentRunnerEvent =
   | { type: 'model'; model: string; agentId?: string; agentName?: string }
   | { type: 'terminal'; text: string }
   | { type: 'preview-check'; check?: import('../../../../src/shared/task-contract').PreviewCheckEvidence }
+  | { type: 'syntax-check'; check: NonNullable<import('../../../../src/shared/task-contract').TaskCompletionEvidence['syntaxCheck']> }
   | { type: 'project-check'; check: import('../../../../src/shared/task-contract').ProjectCheckEvidence }
   | {
       type: 'progress'

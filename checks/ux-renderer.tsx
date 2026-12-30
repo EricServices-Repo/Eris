@@ -34,6 +34,9 @@ const thread: ChatThread = {
       thinking: 'Inspected the project.',
       contextResult: { terminal: 'stopped', projectRoot: null, taskId: 'a', changedFiles: [],
         completion: { execution: 'incomplete', verification: 'not-run', persistence: 'saved',
+          syntaxCheck: { checked: 1, problems: 0, taskRevision: 1 },
+          previewCheck: { kind: 'visible-text', scope: 'task-preview', taskRevision: 1,
+            requirementIds: ['visible-text-line-1'], status: 'failed' },
           remainingFileCount: 2, assessment: { status: 'not-run' } } },
       model: 'fixture'
     }
@@ -375,6 +378,10 @@ window.uxCheck = async () => {
     'Live status must remain visible'
   )
   const layout = document.getElementById('layout-fixture')!
+  assert(layout.textContent?.includes('Syntax and structure checks passed for 1 changed file'),
+    'The transcript must identify syntax-only evidence')
+  assert(layout.textContent?.includes('Requested visible text check failed'),
+    'A passing parser check must not conceal failed visible behavior')
   const continuation = [...layout.querySelectorAll('button')].find(b => b.textContent === 'Draft continuation')
   assert(continuation, 'Stopped file tasks must offer explicit continuation')
   continuation!.click()

@@ -54,7 +54,7 @@ import {
   setContextSummary
 } from '../workspace-context'
 import { runVerify } from '../verify'
-import { artifactProblem, requiresRequestedCodeVerification } from './requested-files'
+import { artifactProblem, requiresRequestedCodeVerification, syntaxCheckable } from './requested-files'
 import type { OpenAIToolDef } from '../chat-runtime'
 import {
   COMPOSER_OPENAI_TOOLS,
@@ -1001,6 +1001,7 @@ async function* runAgentInternal(options: {
   const discoveredMcpToolNames = new Set<string>()
   // Reviewer and Verification, and edit tasks whose contract grants verification,
   // see a run tool limited to test/typecheck/lint commands by the gateway.
+  const canRunProjectChecks = mode !== 'ask' && task.authority.execute !== 'none'
   const verificationRunAllowed = (): boolean =>
     mode !== 'ask' && task.authority.execute === 'verification'
   // Role policy, feature settings, MCP catalog and discovery resolve to one record.
@@ -1309,7 +1310,9 @@ async function* runAgentInternal(options: {
     }
   }
 
+  let checkedArtifacts = 0
   const changedArtifactProblems = (): string[] => {
+    checkedArtifacts = 0
     const product = [...new Set(filesTouched)].filter((p) => pathNeedsProjectVerify(p))
     const problems: string[] = []
     let bytes = 0
@@ -1323,6 +1326,7 @@ async function* runAgentInternal(options: {
         if (size > 1_000_000 || bytes > 2_000_000)
           return [...problems, `${rel}: artifact validation size bound exceeded`]
         const problem = artifactProblem(rel,readFileSync(abs,'utf8'))
+        if (syntaxCheckable(rel)) checkedArtifacts++
         if (problem) problems.push(`${rel}: ${problem}`)
       } catch {
         problems.push(`${rel}: artifact could not be validated`)
@@ -2996,7 +3000,10 @@ async function* runAgentInternal(options: {
             text: '\n\n— Skipping project verify (only .eris skills/config changed).\n'
           }
         }
-        if (codeMutated || (requiresRequestedCodeVerification(task) && task.authority.execute !== 'none')) {
+        if (!canRunProjectChecks && (codeMutated || requiresRequestedCodeVerification(task))) {
+          workflow.noteVerification('skipped', 'permission')
+          actionLog.push('Verification skipped because the task does not allow commands.')
+        } else if (codeMutated || requiresRequestedCodeVerification(task)) {
           workflow.transition('verifying')
           yield { type: 'status', text: 'Final verify…' }
           await assertTaskReferences(task, options.settings, workerModel)
@@ -3077,6 +3084,11 @@ async function* runAgentInternal(options: {
         }
 
         // Reject premature DONE (failed edits, tiny stubs, missing .app build).
+        const artifactProblems = changedArtifactProblems()
+        if (checkedArtifacts || artifactProblems.length)
+          yield { type: 'syntax-check', check: {
+            taskRevision: task.revision, checked: checkedArtifacts, problems: artifactProblems.length
+          } }
         const goalCheck = assessGoalCompletion({
           goal: originalUserGoal,
           assistantText,
@@ -3084,7 +3096,7 @@ async function* runAgentInternal(options: {
           filesTouched,
           codeMutated,
           reviewOnly,
-          artifactProblems: changedArtifactProblems(),
+          artifactProblems,
           verifyPassed: verifyPassedOnce,
           verifiedNoop: !workspaceMutated && Boolean(workflow.snapshot().verifiedNoops?.length)
         })
@@ -5165,7 +5177,7 @@ async function* runAgentInternal(options: {
       // Verify periodically (not after every write) to avoid thrashing tsc/tests.
       // Never verify for .eris-only rounds (skills, rules, context).
       let verifyNote = ''
-      if (codeMutatedThisRound) {
+      if (codeMutatedThisRound && canRunProjectChecks) {
         mutationsSinceVerify++
         const shouldVerify =
           mutationsSinceVerify >= VERIFY_EVERY_N_MUTATIONS && verifyFailures < MAX_VERIFY_FAILURES

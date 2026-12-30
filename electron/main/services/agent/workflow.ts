@@ -233,12 +233,15 @@ export class AgentWorkflow {
    * without a project check. Null when a check passed or nothing needed one.
    */
   verificationNote(): string | null {
-    if (!this.uncheckedTargets.length) return null
+    const restricted = this.verificationSkip === 'permission'
+    if (!this.uncheckedTargets.length)
+      return restricted ? 'Project checks were skipped because this task does not allow commands.' : null
     const parsed = this.uncheckedTargets.filter(syntaxCheckable)
     const unparsed = this.uncheckedTargets.filter((path) => !syntaxCheckable(path))
     const parts: string[] = []
     if (parsed.length) parts.push(`only the syntax of ${parsed.join(', ')} was checked`)
     if (unparsed.length) parts.push(`${unparsed.join(', ')} ${unparsed.length === 1 ? 'was' : 'were'} not checked`)
+    if (restricted) return `This task does not allow commands, so ${parts.join(' and ')}.`
     return `This project has no test or typecheck script, so ${parts.join(' and ')}.`
   }
 
@@ -283,7 +286,7 @@ export class AgentWorkflow {
         // A project with no test/typecheck/lint script can never pass verification.
         // Rejecting here sent every such run (plain HTML/JS, PHP) into a loop until the
         // run-time limit (#499). The parser above is the strongest check available.
-        if (this.projectHasNoCheck()) this.uncheckedTargets = codeTargets
+        if (this.projectHasNoCheck() || this.verificationSkip === 'permission') this.uncheckedTargets = codeTargets
         else
           return {
             ok: false,

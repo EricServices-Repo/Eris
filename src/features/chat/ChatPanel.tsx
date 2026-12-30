@@ -1,3 +1,4 @@
+import { completionCheckNotes } from '@/shared/task-contract'
 import { isLegacyModelRef } from '@/shared/legacy-model-ref'
 import { ChatLiveActivity } from './ChatLiveActivity'
 import { MAX_QUEUED_MESSAGES } from '@/shared/chat-queue'
@@ -227,6 +228,8 @@ export const HistoricalMessages = memo(function HistoricalMessages({
                 <ImageMessage key={asset.id} asset={asset} />
               ))}
               {message.role === 'assistant' && <OutcomeNote message={message} />}
+              {message.role === 'assistant' && completionCheckNotes(message.contextResult?.completion)
+                .map(note => <p key={note} className="message-outcome" role="note">{note}</p>)}
               {Boolean(message.contextResult?.completion?.requirements?.length) && (
                 <details className="message-details">
                   <summary>Requested work</summary>
