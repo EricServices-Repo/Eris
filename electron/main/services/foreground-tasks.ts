@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs'
-import { isAbsolute, relative, sep } from 'node:path'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { runWithChatActivity } from './chat-activity'
 import { chatPublisher, type ChatEventTarget } from './chat-events'
 import type { TaskPhaseEvent } from '../../../src/shared/task-timeline'
@@ -86,8 +86,10 @@ export class ForegroundTasks {
     let admit!: () => void
     const ready = new Promise<void>((resolve) => { admit = resolve })
     if (lane?.root) {
-      try { lane = { ...lane, root: realpathSync.native(lane.root) } }
-      catch { /* A missing root still participates in lexical conflict checks. */ }
+      let root = resolve(lane.root)
+      try { root = realpathSync.native(root) }
+      catch { /* Missing checkouts still participate in lexical conflict checks. */ }
+      lane = { ...lane, root: process.platform === 'win32' ? root.toLowerCase() : root }
     }
     this.tasks.set(id, {
       controller, owner, running: false, admit,

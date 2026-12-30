@@ -323,7 +323,7 @@ it.each([true, false])('uses provider suffix infill without shipping chat histor
   try {
     const text = await providerInfill({ baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5-coder',
       apiKey: null, ollama, context: 4096, prefix: 'return (', suffix: ')' })
-    expect(completionInsertion(text, ')')).toBe('sum')
+    expect(completionInsertion(text!, ')')).toBe('sum')
     const [url, init] = fetcher.mock.calls[0]!
     expect(url).toBe('http://localhost:11434' + (ollama ? '/api/generate' : '/v1/completions'))
     expect(init.redirect).toBe('error')
@@ -331,5 +331,18 @@ it.each([true, false])('uses provider suffix infill without shipping chat histor
     expect(body).toMatchObject({ prompt: 'return (', suffix: ')', stream: false })
     expect(body.messages).toBeUndefined()
     expect(ollama ? body.options.num_predict : body.max_tokens).toBe(96)
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('falls back only when the suffix route is unavailable', async () => {
+  const { vi } = await import('vitest')
+  const request = { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5-coder',
+    apiKey: null, ollama: false, context: 4096, prefix: 'return (', suffix: ')' }
+  try {
+    for (const status of [404, 405, 501, 401, 429, 500]) {
+      vi.stubGlobal('fetch', async () => new Response('', { status }))
+      if ([404, 405, 501].includes(status)) expect(await providerInfill(request)).toBeUndefined()
+      else await expect(providerInfill(request)).rejects.toThrow(String(status))
+    }
   } finally { vi.unstubAllGlobals() }
 })

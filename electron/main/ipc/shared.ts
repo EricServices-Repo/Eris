@@ -36,7 +36,7 @@ export function warmSavedCode(file?: string) {
       const files = [...changed]
       changed.clear()
       const paths = files.length ? files : (await ensureCodeIndexAsync(root))?.files
-      if (paths?.length) await warmCodeChunks(root, paths, codeScorer(root), controller.signal,
+      if (paths?.length) await warmCodeChunks(root, paths, codeScorer(root, true), controller.signal,
         () => !appState.chatStreamActive && permitted())
     })().catch(() => undefined)
   }, file ? 1200 : 3000)

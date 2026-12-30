@@ -74,6 +74,20 @@ describe('parallel foreground admission', () => {
     await Promise.all(jobs)
   })
 
+  it('normalizes path aliases before comparing thread ownership', async () => {
+    const { start, finish, order } = fixture()
+    const a = start('first', 'thread', 'missing/../checkout')
+    const b = start('second', 'thread', './checkout')
+    await tick()
+    expect(order).toEqual(['first'])
+    finish('first')
+    await a
+    await tick()
+    expect(order).toEqual(['first', 'second'])
+    finish('second')
+    await b
+  })
+
   it('retains serial behavior at limit one', async () => {
     const { start, finish, order } = fixture()
     const a = start('a', 'a', 'one', false, 1)

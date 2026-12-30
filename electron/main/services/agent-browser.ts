@@ -67,7 +67,8 @@ export class AgentBrowser {
   async shareFrame() {
     const win = this.window
     if (!win || this.paused || !this.origin.startsWith('http://')) return
-    const revision = this.controlRevision
+    this.image = undefined
+    const revision = ++this.controlRevision
     const frame = await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
     if (win !== this.window || win.isDestroyed() || revision !== this.controlRevision ||
         !previewAllows(win.webContents.getURL(), this.origin) || frame.isEmpty()) return
@@ -88,6 +89,7 @@ export class AgentBrowser {
   constructor(private hidden = false) {}
 
   private async open(raw: string, servers: string[], signal?: AbortSignal) {
+    const revision = this.controlRevision
     const target = previewOrigin(raw, servers)
     if (target.approval && target.origin !== this.origin) {
       const answer = await dialog.showMessageBox({
@@ -98,6 +100,7 @@ export class AgentBrowser {
       if (answer.response !== 1) throw new Error('Preview access declined')
     }
     signal?.throwIfAborted()
+    if (this.paused || revision !== this.controlRevision) throw new Error('Preview control changed')
     this.close()
     this.logs = []
     this.errors = []
@@ -162,7 +165,7 @@ export class AgentBrowser {
       await wc.loadURL(target.url)
       return 'Preview opened. Use browser_snapshot to inspect it.'
     } catch (error) {
-      this.close()
+      if (this.window === win) this.close()
       throw error
     } finally { clearTimeout(timeout) }
   }
@@ -195,7 +198,7 @@ export class AgentBrowser {
     const code = '(' + interact + ')(' + JSON.stringify(action) + ',' + JSON.stringify(args) + ')'
     const result = await wc.executeJavaScriptInIsolatedWorld(1001, [{ code }])
     signal?.throwIfAborted()
-    if (this.paused || this.window?.webContents !== wc) throw new Error('Preview control changed')
+    if (revision !== this.controlRevision || this.paused || this.window?.webContents !== wc) throw new Error('Preview control changed')
     if (typeof result !== 'string') throw new Error('No preview result')
     return action === 'browser_verify' ? previewVerification(result, String(args.text ?? ''), this.errors) : result
   }

@@ -598,13 +598,16 @@ export async function* streamProviderChat(
       const insertion = await providerInfill({ baseUrl: connection.baseUrl, apiKey,
         ollama: directOllama, context: numCtx, model: providerModelId(model),
         ...options.infill, signal: options.signal })
-      if (insertion) {
-        chunkSeen()
-        outputText += insertion
-        yield insertion
+      // A compatible chat endpoint may not expose a suffix completion route.
+      if (insertion !== undefined) {
+        if (insertion) {
+          chunkSeen()
+          outputText += insertion
+          yield insertion
+        }
+        finish()
+        return
       }
-      finish()
-      return
     }
     const streamFor = (window: number | null) =>
       window === null
