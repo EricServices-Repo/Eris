@@ -1,4 +1,5 @@
 import { workspaceRequest } from './services/workspace-worker-client'
+import { electronVault } from './services/credential-store'
 import { stopDebug } from './services/debug-service'
 import { foregroundTasks } from './services/foreground-tasks'
 import { flushChatJobs } from './services/chat-job-controller'
@@ -175,19 +176,25 @@ app.whenReady().then(async () => {
           result.workerReady = Array.isArray(tree)
           const { runBadAnswerSmoke } = await import('../../checks/bad-answer-smoke')
           result.chatAcceptance = await runBadAnswerSmoke(process.env.ERIS_SMOKE_ROOT!)
-          const ok =
-            result.workerReady &&
-            result.chatAcceptance.total === 4 &&
-            result.chatAcceptance.passed === 4 &&
-            result.catalogChecked &&
-            result.rendererMounted &&
-            result.nodeIsolated &&
-            result.invalid === false &&
-            result.credentials.policy === 'local'
+          const checks = {
+            worker: result.workerReady,
+            chat: result.chatAcceptance.total === 4 && result.chatAcceptance.passed === 4,
+            catalog: result.catalogChecked,
+            renderer: result.rendererMounted,
+            isolation: result.nodeIsolated,
+            invalidRequestRejected: result.invalid === false,
+            freshCredentials:
+              result.credentials.policy === (electronVault.available() ? 'vault' : 'local') &&
+              result.credentials.legacyPending === false &&
+              result.credentials.plaintextRemaining === false
+          }
+          const failed = Object.entries(checks).filter(([, passed]) => !passed).map(([name]) => name)
+          const ok = failed.length === 0
           writeFileSync(
             process.env.ERIS_SMOKE_OUTPUT!,
             JSON.stringify({
               ok,
+              ...(!ok && { error: 'Failed smoke checks: ' + failed.join(', ') }),
               packaged: app.isPackaged,
               platform: process.platform,
               arch: process.arch,

@@ -20,13 +20,34 @@ function checkMac(detail, team, entitlements, required) {
       !/^Authority=Developer ID Application:/m.test(detail) ||
       !/flags=.*\bruntime\b/.test(detail) || !/^Timestamp=(?!none|invalid|unknown)\S.+/im.test(detail))
     throw new Error('Missing Developer ID, team match, timestamp or hardened runtime')
+  checkEntitlements(entitlements, required)
+}
+
+function checkAdHocMac(detail, entitlements, required) {
+  if (!/^Signature=adhoc\r?$/m.test(detail) || /^Authority=/m.test(detail) ||
+      !/flags=.*\bruntime\b/.test(detail))
+    throw new Error('Expected an ad hoc signature with hardened runtime')
+  checkEntitlements(entitlements, required)
+}
+
+function checkEntitlements(entitlements, required) {
   for (const [key, value] of Object.entries(required)) {
     if (entitlements[key] !== value) throw new Error('Incorrect entitlement ' + key)
   }
   if (entitlements['com.apple.security.get-task-allow']) throw new Error('Debug entitlement enabled')
 }
 
-function verifyDistributable(file) {
+function verifyUnsignedWindows(file) {
+  if (process.platform !== 'win32' || !file.endsWith('.exe'))
+    throw new Error('Expected a Windows installer on a Windows runner')
+  const status = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    "$ErrorActionPreference='Stop'; (Get-AuthenticodeSignature -LiteralPath $env:ERIS_SIGNING_FILE).Status.ToString()"
+  ], { encoding: 'utf8', env: { ...process.env, ERIS_SIGNING_FILE: file } }).trim()
+  if (status !== 'NotSigned') throw new Error('Expected an explicitly unsigned installer')
+  return { verifier: 'Get-AuthenticodeSignature', status, checkedAt: new Date().toISOString() }
+}
+
+function verifyDistributable(file, signing = 'signed') {
   if (file.endsWith('.exe')) {
     const result = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       "$ErrorActionPreference='Stop'; $s=Get-AuthenticodeSignature -LiteralPath $env:ERIS_SIGNING_FILE; " +
@@ -53,8 +74,14 @@ function verifyDistributable(file) {
     const plist = (name, input) => JSON.parse(execFileSync('plutil',
       ['-convert', 'json', '-o', '-', name], { input, encoding: 'utf8' }))
     const signed = execFileSync('codesign', ['-d', '--entitlements', '-', app])
-    checkMac(detail, process.env.APPLE_TEAM_ID,
-      plist('-', signed), plist('resources/entitlements.mac.plist'))
+    const entitlements = plist('-', signed)
+    const required = plist('resources/entitlements.mac.plist')
+    if (signing === 'ad-hoc') {
+      checkAdHocMac(detail, entitlements, required)
+      return { verifier: 'codesign --verify --deep --strict', status: signing,
+        notarized: false, checkedAt: new Date().toISOString() }
+    }
+    checkMac(detail, process.env.APPLE_TEAM_ID, entitlements, required)
     execFileSync('xcrun', ['stapler', 'validate', app])
     execFileSync('spctl', ['--assess', '--type', 'execute', '--verbose', app])
   } finally {
@@ -64,4 +91,4 @@ function verifyDistributable(file) {
   }
 }
 
-module.exports = { checkWindows, checkMac, verifyDistributable }
+module.exports = { checkWindows, checkMac, checkAdHocMac, verifyDistributable, verifyUnsignedWindows }

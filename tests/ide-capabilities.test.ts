@@ -2,7 +2,8 @@ import { providerInfill } from '../electron/main/services/provider-infill'
 import { typedRemainder, infillStops, completionInsertion, completionWindow } from '../src/shared/inline-completion'
 import * as settingsService from '../electron/main/services/settings'
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'fs'
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync, symlinkSync } from 'fs'
+import { restoreCheckpoint } from '../electron/main/services/checkpoints'
 import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { pathToFileURL } from 'url'
@@ -47,6 +48,26 @@ const replacement = [
   { range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }, newText: 'new' }
 ]
 describe('negotiated language edits', () => {
+  it('records and restores a rename across a workspace alias and physical file URIs', async () => {
+    const physical = realpathSync(root())
+    const alias = join(root(), 'opened')
+    symlinkSync(physical, alias, process.platform === 'win32' ? 'junction' : 'dir')
+    const path = join(alias, 'a.ts')
+    const other = join(physical, 'b.ts')
+    writeFileSync(path, 'old')
+    writeFileSync(other, 'old')
+    edits.response = {
+      changes: { [pathToFileURL(path).href]: replacement, [pathToFileURL(other).href]: replacement }
+    }
+    const [preview] = await previewLanguageEdit(
+      alias, { path, text: 'old', kind: 'rename', params: {} }, 1, () => true
+    )
+    const result = await applyLanguageEdit(alias, preview.id!, 1, () => true)
+    const contents = () => [path, other].map((p) => readFileSync(p, 'utf8'))
+    expect(contents()).toEqual(['new', 'new'])
+    expect(restoreCheckpoint(alias, result.checkpointId).restored).toBe(2)
+    expect(contents()).toEqual(['old', 'old'])
+  })
   it('preflights every target of a project rename and applies only the reviewed versions', async () => {
     const workspace = root(),
       path = join(workspace, 'a.ts'),

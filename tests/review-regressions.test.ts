@@ -233,7 +233,13 @@ it('uses the vault on fresh profiles and honors strict approval even for allowli
     encrypt: (s) => Buffer.from(s),
     decrypt: (b) => b.toString()
   })
-  expect(store.status().policy).toBe('vault')
+  expect(store.status()).toEqual({ policy: 'vault', legacyPending: false, plaintextRemaining: false })
+  const fallback = new CredentialStore(() => root, {
+    available: () => false,
+    encrypt: () => { throw new Error('No OS vault') },
+    decrypt: () => { throw new Error('No OS vault') }
+  })
+  expect(fallback.status()).toEqual({ policy: 'local', legacyPending: false, plaintextRemaining: false })
   expect(
     commandNeedsApproval(
       { agent: { commandApproval: 'strict', allowedCommands: ['pwd'] } } as AppSettings,

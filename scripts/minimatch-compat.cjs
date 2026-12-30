@@ -1,4 +1,4 @@
-/** Keep old callable CommonJS consumers compatible with the patched 11.0.1 engine.
+/** Keep old callable CommonJS consumers compatible with the patched 11.0.31 engine.
  * Only exports are adapted; upstream parsing/matching/security checks are unchanged. */
 const fs = require('node:fs')
 const path = require('node:path')
@@ -7,7 +7,13 @@ let found = 0
 function packageDirectory(dir, name) {
   if (name === 'minimatch') {
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
-    if (pkg.version !== '11.0.1') throw new Error(`Unexpected minimatch engine ${pkg.version}`)
+    if (pkg.version !== '11.0.31') throw new Error(`Unexpected minimatch engine ${pkg.version}`)
+    // Recent releases prefer ESM even for require() on Node 22+. Route only
+    // CommonJS calls to the compatibility entry, leaving native imports intact.
+    const entry = pkg.exports['.']
+    delete entry['module-sync']
+    entry.require.default = './dist/commonjs/index.js'
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(pkg, null, 2) + '\n')
     const file = path.join(dir, 'dist/commonjs/index.js')
     const source = fs.readFileSync(file, 'utf8')
     if (!source.includes(marker))

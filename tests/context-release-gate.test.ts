@@ -296,7 +296,7 @@ it('requires real certification for 1.x, explicitly certified runs and any suppl
 it('keeps real legacy glob and asar callers compatible with the patched matching engine', async () => {
   const require = createRequire(import.meta.url)
   const mm = require('minimatch')
-  expect(require('minimatch/package.json').version).toBe('11.0.1')
+  expect(require('minimatch/package.json').version).toBe('11.0.31')
   expect(mm('src/app.ts', '**/*.ts')).toBe(true)
   expect(mm.minimatch('src/app.ts', '**/*.ts')).toBe(true)
   expect(new mm.Minimatch('**/*.node').match('native/addon.node')).toBe(true)

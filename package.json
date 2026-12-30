@@ -1,6 +1,6 @@
 {
   "name": "eris",
-  "version": "0.7.17",
+  "version": "0.7.18",
   "description": "Eris \u2014 AI-first desktop IDE for macOS and Windows",
   "main": "./out/main/index.js",
   "author": "Eris",
@@ -90,10 +90,10 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-monaco-editor": "^0.56.2",
-    "semver": "^6.3.1",
+    "semver": "^6.3.2",
     "tree-sitter-wasms": "^0.1.13",
     "typescript-eslint": "^8.71.1",
-    "vite": "^6.4.5",
+    "vite": "^6.4.6",
     "vitest": "^4.1.12"
   },
   "build": {
@@ -214,6 +214,10 @@
   },
   "overrides": {
     "simple-git": "^4.0.2",
-    "minimatch": "11.0.1"
+    "minimatch": "11.0.31",
+    "tar": "8.2.3",
+    "semver@7": "7.8.6",
+    "cmake-js": "9.0.0",
+    "node-gyp": "13.2.0"
   }
 }

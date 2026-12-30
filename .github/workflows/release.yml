@@ -119,8 +119,19 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Build ad hoc signed macOS apps for v0.7.18
+        if: matrix.platform == 'mac' && needs.resolve-version.outputs.tag == 'v0.7.18'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          set -euo pipefail
+          npm run dist:release:mac -- --arm64 -c.mac.identity=- --publish never
+          npm run build:dev-app
+          npx --no-install electron-builder --config eris-dev-builder.json --mac --arm64 --dir -c.mac.identity=- --publish never
+          node scripts/archive-macos-dev.cjs
+
       - name: Build macOS (dmg + zip)
-        if: matrix.platform == 'mac'
+        if: matrix.platform == 'mac' && needs.resolve-version.outputs.tag != 'v0.7.18'
         run: |
           set -euo pipefail
           : "${MAC_CERT_P12_BASE64:?Missing Mac signing certificate}" "${MAC_CERT_PASSWORD:?Missing Mac certificate password}"
@@ -135,8 +146,18 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
-      - name: Build Eris and Eris-Dev Windows (.exe installers)
-        if: matrix.platform == 'win'
+      - name: Build unsigned Windows installers for v0.7.18
+        if: matrix.platform == 'win' && needs.resolve-version.outputs.tag == 'v0.7.18'
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          set -euo pipefail
+          npm run dist:release:win -- --publish never
+          npm run dist:dev-app:win -- --publish never
+
+      - name: Build signed Eris and Eris-Dev Windows installers
+        if: matrix.platform == 'win' && needs.resolve-version.outputs.tag != 'v0.7.18'
         shell: bash
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -163,7 +184,10 @@ jobs:
           npm run dist:release:win -- --publish never
           npm run dist:dev-app:win -- --publish never
 
-          # A successful Eris build must not hide a missing debug-app installer.
+      - name: Require an Eris-Dev Windows installer
+        if: matrix.platform == 'win'
+        shell: bash
+        run: |
           shopt -s nullglob
           dev_installers=(dist-dev/Eris-Dev-*-win-x64-setup.exe)
           if [ "${#dev_installers[@]}" -eq 0 ]; then
