@@ -139,6 +139,8 @@ export interface TaskCompletionEvidence {
   verification: 'passed' | 'failed' | 'not-run'
   projectCheck?: ProjectCheckEvidence
   previewCheck?: PreviewCheckEvidence
+  /** Display hint only. A new turn must revalidate the stored receipt. */
+  remainingFileCount?: number
   requirements?: RequirementProgress[]
   assessment: {
     status: 'supported' | 'partial' | 'unresolved' | 'not-run'

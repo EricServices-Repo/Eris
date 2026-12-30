@@ -108,7 +108,7 @@ Inline child intent comes from the assignment. A writable specialist no longer t
 
 ## Completion evidence
 
-For an incomplete explicit file request, a follow-up such as “Finish the remaining files” resumes the pending targets of the same project. The resumed task can edit only those paths and has no shell or external-effect authority. Recommendation semantics still require separate evidence.
+After a stopped or incomplete explicit file request, choose **Draft continuation** in Agent mode and review the draft before sending it. The action appears for a saved file receipt when the composer is empty. You can also type “Finish the remaining files” in the same thread. Sending starts a new turn under the current permissions and model policy. Eris rechecks the project and all original file identities, including files completed before earlier stops. If any changed, inspect them and start a fresh request. The resumed task can edit only those paths and has no shell or external-effect authority. Recommendation semantics still require separate evidence.
 
 For explicit file-generation requests, every required file must be present, nonempty, inside the selected project and observed in this run. A file with the same basename elsewhere cannot satisfy it. A removed file no longer counts even if an earlier mutation receipt named it. Reads of already-correct files can establish presence without gratuitous writes; semantic correctness remains subject to the existing verification and semantic checks.
 

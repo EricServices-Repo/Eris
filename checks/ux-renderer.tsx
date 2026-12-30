@@ -32,6 +32,9 @@ const thread: ChatThread = {
       role: 'assistant',
       content: 'A useful answer.',
       thinking: 'Inspected the project.',
+      contextResult: { terminal: 'stopped', projectRoot: null, taskId: 'a', changedFiles: [],
+        completion: { execution: 'incomplete', verification: 'not-run', persistence: 'saved',
+          remainingFileCount: 2, assessment: { status: 'not-run' } } },
       model: 'fixture'
     }
   ]
@@ -372,6 +375,14 @@ window.uxCheck = async () => {
     'Live status must remain visible'
   )
   const layout = document.getElementById('layout-fixture')!
+  const continuation = [...layout.querySelectorAll('button')].find(b => b.textContent === 'Draft continuation')
+  assert(continuation, 'Stopped file tasks must offer explicit continuation')
+  continuation!.click()
+  await tick()
+  const draft = layout.querySelector<HTMLTextAreaElement>('.agent-main textarea')!
+  assert(draft.value === 'Continue the remaining files.' && document.activeElement === draft,
+    'Continuation must prepare a draft for review before sending')
+  assert(!layout.textContent?.includes('Draft continuation'), 'Do not replace a pending draft')
   for (const width of [320, 420, 640, 1000]) {
     layout.style.width = `${width}px`
     await tick()

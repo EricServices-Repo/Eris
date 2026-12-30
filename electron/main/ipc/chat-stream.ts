@@ -1219,6 +1219,9 @@ export function registerChatStreamIpc(): void {
                   }
                 }
                 saveTask(completedTask)
+                if (completedTask.result?.fileReceipt)
+                  completionEvidence.remainingFileCount = completedTask.result.requirements?.reduce(
+                    (count, item) => count + item.remainingPaths.length, 0)
               } catch (error) {
                 completionEvidence.persistence = 'failed'
                 runIncomplete = true
@@ -1296,6 +1299,9 @@ export function registerChatStreamIpc(): void {
                   })
                   completionEvidence.requirements = stopped.result?.requirements
                   saveTask(stopped)
+                  if (stopped.result?.fileReceipt)
+                    completionEvidence.remainingFileCount = stopped.result.requirements?.reduce(
+                      (count, item) => count + item.remainingPaths.length, 0)
                 } catch {
                   completionEvidence.persistence = 'failed'
                   logWarn('Stopped task could not be saved', { requestId })

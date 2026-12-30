@@ -174,7 +174,8 @@ vi.mock('../electron/main/services/code-index', () => ({
 }))
 
 import { runAgentWithWorkspaceTools } from '../electron/main/services/agent/loop'
-import { planInitialChatTurn, resolveChatTurnContract } from '../electron/main/services/chat-turn'
+import { saveTask, previousTask } from '../electron/main/services/task-store'
+import { completeChatTurnTask, planInitialChatTurn, resolveChatTurnContract } from '../electron/main/services/chat-turn'
 
 import { clearLoadedModel, recordLoadedModel } from '../electron/main/services/model-runtime'
 import { resolveModelCapabilities } from '../electron/main/services/model-capabilities'
@@ -386,6 +387,47 @@ describe('chat agent complex smoke test', () => {
     expect(harness.prompts).toHaveLength(1)
     expect(harness.verifyCalls).toBe(0)
   })
+  it('continues only the two outstanding writes after cancellation and durable reload (#455)', async () => {
+    const settings = getDefaults()
+    settings.agent.helperCalls = 'off'
+    const threadId = 'resume-smoke'
+    const input = { requestId: 'before-stop', threadId, workspacePath, settings,
+      text: 'Create src/booking.ts, src/calendar.ts and src/registration.ts',
+      model: 'test-provider-model', mode: 'agent' as const, history: [], getSecret: () => null }
+    const { task, plan } = await resolveChatTurnContract(input, await planInitialChatTurn(input))
+    const write = (name: string) => JSON.stringify({ name: 'write_file', path: 'src/' + name + '.ts',
+      content: '/** Store validated bookings in the scheduling application. */\nexport function ' + name +
+        '(value: string) {\n  if (!value.trim()) throw new Error("Missing value")\n  return value.trim()\n}\n' })
+    const controller = new AbortController()
+    harness.receiptAfterWrite = () => controller.abort()
+    harness.replies.push(JSON.stringify({ name: 'tree', path: '.' }), write('booking'))
+    const changed = new Set<string>()
+    const run = async () => {
+      for await (const event of runAgentWithWorkspaceTools({ ...input, turnPlan: plan, mcp: 'off',
+        messages: [{ role: 'user', content: input.text }], temperature: 0, signal: controller.signal }))
+        if (event.type === 'progress') for (const path of event.filesTouched ?? []) changed.add(path)
+    }
+    await expect(run()).rejects.toMatchObject({ name: 'AbortError' })
+    expect([...changed]).toEqual(['src/booking.ts'])
+    const original = readFileSync(join(workspacePath, 'src/booking.ts'), 'utf8')
+    saveTask(completeChatTurnTask(task, { answer: '', terminal: 'stopped', changedFiles: [...changed] }))
+    expect(previousTask(task.scope.workspaceRoot, threadId)?.result?.terminal).toBe('stopped')
+    const next = { ...input, text: 'Continue the remaining files.', requestId: 'after-stop' }
+    const resumed = await resolveChatTurnContract(next, await planInitialChatTurn(next))
+    expect(resumed.task.requested?.targetFiles).toEqual(['src/calendar.ts', 'src/registration.ts'])
+    expect(resumed.task.authority.execute).toBe('none')
+    let writes = 0
+    harness.receiptAfterWrite = () => { writes++ }
+    harness.replies.push(JSON.stringify({ name: 'tree', path: '.' }), write('calendar'), write('registration'),
+      'DONE: Added src/calendar.ts and src/registration.ts. No commands were run.')
+    await drain(runAgentWithWorkspaceTools({ ...next, turnPlan: resumed.plan, mcp: 'off',
+      messages: [{ role: 'user', content: next.text }], temperature: 0 }))
+    expect(writes).toBe(2)
+    expect(readFileSync(join(workspacePath, 'src/booking.ts'), 'utf8')).toBe(original)
+    for (const name of ['calendar', 'registration'])
+      expect(readFileSync(join(workspacePath, 'src/' + name + '.ts'), 'utf8')).toBe(JSON.parse(write(name)).content)
+  })
+
   it('runs a file-generation follow-up through intake and actually creates every requested file', async () => {
     const settings = getDefaults()
     const text = 'generate those files here in the project'
