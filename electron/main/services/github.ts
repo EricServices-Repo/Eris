@@ -1,3 +1,4 @@
+import { requireOnline } from './offline'
 import { spawn } from 'child_process'
 import { existsSync } from 'fs'
 import { join } from 'path'
@@ -37,6 +38,7 @@ function runGit(
   timeoutMs = 60_000
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
+  requireOnline()
     const child = spawn('git', args, {
       cwd: workspacePath,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...envExtra }

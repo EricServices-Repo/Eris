@@ -20,6 +20,9 @@ import { DapDebugger } from '../electron/main/services/dap-debugger'
 import {
   listLaunchConfigs,
   saveLaunchConfigs,
+  debugStepInto,
+  debugStepOver,
+  debugStepOut,
   startDebug,
   stopDebug,
   getDebugState
@@ -229,6 +232,41 @@ describe('debug adapter fixtures', () => {
       await stopDebug()
     }
   }, 20000)
+  it('steps through a nested Node call and resolves the script for each frame', async () => {
+    const workspace = root()
+    const path = join(workspace, 'nested.cjs')
+    writeFileSync(
+      path,
+      'function call(){\n  const a = 2\n  return a\n}\nconst answer=call()\nsetInterval(()=>answer,1000)\n'
+    )
+    setWorkspaceTrusted(workspace, true)
+    // The Node inspector resolves symlinks, including the macOS /var temp directory.
+    const scriptUrl = pathToFileURL(realpathSync(path)).href
+    const at = (lineNumber: number) =>
+      vi.waitFor(
+        () =>
+          expect(getDebugState().callFrames?.[0]).toMatchObject({
+            url: scriptUrl,
+            lineNumber
+          }),
+        { timeout: 4000 }
+      )
+    try {
+      await startDebug({
+        workspacePath: workspace,
+        config: { id: 'node', name: 'Node', type: 'node', request: 'launch', program: 'nested.cjs' }
+      })
+      await at(5)
+      await debugStepInto()
+      await at(2)
+      await debugStepOver()
+      await at(3)
+      await debugStepOut()
+      await at(6)
+    } finally {
+      await stopDebug()
+    }
+  }, 25000)
   it('serializes replacement launches and cancels an initializing adapter without stopping the replacement', async () => {
     const workspace = root()
     writeFileSync(join(workspace, 'target.py'), 'print(1)')
@@ -326,6 +364,19 @@ describe('debug adapter fixtures', () => {
       expect(await session.evaluate('fixture')).toMatchObject({ result: 'fixture-result' })
       await session.exceptions(['uncaught'])
       await expect(session.exceptions(['unsupported'])).rejects.toThrow('advertised')
+      for (const [command, lineNumber] of [
+        ['stepIn', 3],
+        ['next', 4],
+        ['stepOut', 7]
+      ] as const) {
+        await session.command(command)
+        await vi.waitFor(() =>
+          expect(session.state.callFrames?.[0]).toMatchObject({
+            url: pathToFileURL(fixture).href,
+            lineNumber
+          })
+        )
+      }
       await session.command('continue')
       await vi.waitFor(() => expect(session.state.paused).toBe(false))
     } finally {

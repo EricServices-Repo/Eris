@@ -37,17 +37,50 @@ export function registerSearchIpc(): void {
     const stop = running.get(event.sender.id + ':' + id)
     if (stop) Atomics.store(stop, 0, 1)
   })
-  ipcMain.handle('search:grep', async (_e, pattern: string, glob?: string, id?: string) => {
-    if (!appState.currentWorkspace) return { ok: false, detail: 'No workspace', hits: [] }
-    return scan(_e.sender.id, id, (stop) =>
-      workspaceRequest({ type: 'grep', root: appState.currentWorkspace!, pattern, glob, stop })
-    )
+  const scanOptions = (id?: string, limit?: number) => ({
+    stream: Boolean(id),
+    limit: id && Number.isInteger(limit) ? Math.min(4000, Math.max(400, limit!)) : undefined
   })
+  const forward = (event: Electron.IpcMainInvokeEvent, id?: string) => {
+    const root = appState.currentWorkspace
+    return (batch: import('../services/workspace-worker-protocol').SearchProgress) => {
+      if (id && !event.sender.isDestroyed() && appState.currentWorkspace === root)
+        event.sender.send('search:progress', { id, ...batch })
+    }
+  }
+  ipcMain.handle(
+    'search:grep',
+    async (_e, pattern: string, glob?: string, id?: string, limit?: number) => {
+      if (!appState.currentWorkspace) return { ok: false, detail: 'No workspace', hits: [] }
+      return scan(_e.sender.id, id, (stop) =>
+        workspaceRequest(
+          {
+            type: 'grep',
+            root: appState.currentWorkspace!,
+            pattern,
+            glob,
+            stop,
+            ...scanOptions(id, limit)
+          },
+          forward(_e, id)
+        )
+      )
+    }
+  )
 
-  ipcMain.handle('search:glob', (_e, pattern: string, id?: string) => {
+  ipcMain.handle('search:glob', (_e, pattern: string, id?: string, limit?: number) => {
     if (!appState.currentWorkspace) return { ok: false, detail: 'No workspace', paths: [] }
     return scan(_e.sender.id, id, (stop) =>
-      workspaceRequest({ type: 'glob', root: appState.currentWorkspace!, pattern, stop })
+      workspaceRequest(
+        {
+          type: 'glob',
+          root: appState.currentWorkspace!,
+          pattern,
+          stop,
+          ...scanOptions(id, limit)
+        },
+        forward(_e, id)
+      )
     )
   })
 

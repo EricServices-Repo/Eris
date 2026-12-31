@@ -1,3 +1,5 @@
+import { activateDevicePolicy } from './services/offline-device'
+import { offline } from './services/offline'
 import { workspaceRequest } from './services/workspace-worker-client'
 import { electronVault } from './services/credential-store'
 import { stopDebug } from './services/debug-service'
@@ -79,6 +81,7 @@ if (qualificationRoot) {
   app.setPath('userData', qualificationRoot)
 }
 app.whenReady().then(async () => {
+  activateDevicePolicy()
   startHostMemorySampling(refreshContextMemoryPressure)
   if (contextQualification) {
     let code = 0
@@ -146,9 +149,10 @@ app.whenReady().then(async () => {
 
   registerImageProtocol()
   registerIpc()
-  if (!smokeTest) {
-    void import('./services/usage-sync').then(({flushUsageDelta})=>flushUsageDelta())
-      .catch(()=>logWarn('Pending usage will be retried on account refresh'))
+  if (!smokeTest && !offline()) {
+    void import('./services/usage-sync')
+      .then(({ flushUsageDelta }) => flushUsageDelta())
+      .catch(() => logWarn('Pending usage will be retried on account refresh'))
   }
   buildMenu()
   createWindow()
@@ -188,7 +192,9 @@ app.whenReady().then(async () => {
               result.credentials.legacyPending === false &&
               result.credentials.plaintextRemaining === false
           }
-          const failed = Object.entries(checks).filter(([, passed]) => !passed).map(([name]) => name)
+          const failed = Object.entries(checks)
+            .filter(([, passed]) => !passed)
+            .map(([name]) => name)
           const ok = failed.length === 0
           writeFileSync(
             process.env.ERIS_SMOKE_OUTPUT!,
@@ -217,7 +223,7 @@ app.whenReady().then(async () => {
     })
     return // No updater, shell warmup or model warmup in the isolated smoke profile.
   }
-  startAutoUpdates(() => appState.mainWindow)
+  if (!offline()) startAutoUpdates(() => appState.mainWindow)
 
   // Warm login-shell PATH in the background (never block IPC — zsh -ilc can take seconds).
   setImmediate(() => {

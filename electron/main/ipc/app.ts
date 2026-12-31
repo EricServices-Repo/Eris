@@ -1,3 +1,4 @@
+import { devicePolicy, saveDevicePolicy } from '../services/offline-device'
 import { app, ipcMain, dialog, shell } from 'electron'
 import { getAppState, completeOnboarding, resetOnboarding } from '../services/workspace'
 import { clearUsageStats, getUsageSnapshot } from '../services/usage-stats'
@@ -16,6 +17,24 @@ import { appState } from '../app-state'
 import { getSecret, storeSecret } from './shared'
 
 export function registerAppIpc(): void {
+  ipcMain.handle('app:offline', async (event, enabled?: boolean) => {
+    if (
+      event.sender !== appState.mainWindow?.webContents ||
+      event.senderFrame !== event.sender.mainFrame
+    )
+      throw Error('Only the main window can change offline mode')
+    if (typeof enabled !== 'boolean') return devicePolicy()
+    const result = await dialog.showMessageBox({
+      message: enabled
+        ? 'Enable offline mode after restart?'
+        : 'Allow online services after restart?',
+      detail: 'Applies to all workspaces on this device. Restart Eris to apply the change.',
+      buttons: ['Cancel', 'Save'],
+      defaultId: 0,
+      cancelId: 0
+    })
+    return result.response === 1 ? saveDevicePolicy(enabled) : devicePolicy()
+  })
   ipcMain.handle('app:getState', () => getAppState())
   ipcMain.handle('app:getVersion', () => ({
     version: app.getVersion(),

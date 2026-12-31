@@ -1,3 +1,4 @@
+import { requireOnline } from './offline'
 import { atomicEvidenceJson } from './evidence-records'
 import {
   activeImageRuntime,
@@ -93,6 +94,7 @@ export async function runImageProcess(options: {
   options.signal?.throwIfAborted()
   await mkdir(localImageRuntimeRoot(), { recursive: true })
   return new Promise((resolve, reject) => {
+  requireOnline()
     const child = spawn(options.command, options.args, {
       cwd: localImageRuntimeRoot(),
       shell: false,

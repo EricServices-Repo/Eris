@@ -6,6 +6,7 @@ import type { WorkspaceRequest, WorkspaceReply, WorkspaceResult } from './worksp
 
 type Lane = 'search' | 'io' | 'index' | 'chat' | 'context'
 type Pending = {
+  progress?: (batch: NonNullable<WorkspaceReply['progress']>) => void
   resolve: (value: unknown) => void
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout>
@@ -63,7 +64,8 @@ const indexAdmission = new AbortController()
 
 /** Separate queues keep repository indexing from delaying file opens or chat saves. */
 function dispatchWorkspaceRequest<T extends WorkspaceRequest>(
-  request: T
+  request: T,
+  progress?: Pending['progress']
 ): Promise<WorkspaceResult<T>> {
   if (stopping) return Promise.reject(new Error('Eris is shutting down'))
   const lane: Lane =
@@ -93,6 +95,10 @@ function dispatchWorkspaceRequest<T extends WorkspaceRequest>(
     worker.listen((reply) => {
       const entry = pending.get(reply.id)
       if (!entry) return
+      if (reply.progress) {
+        entry.progress?.(reply.progress)
+        return
+      }
       pending.delete(reply.id)
       clearTimeout(entry.timer)
       if (reply.error) entry.reject(new Error(reply.error))
@@ -104,7 +110,8 @@ function dispatchWorkspaceRequest<T extends WorkspaceRequest>(
   const { worker, pending } = state
   if (lane === 'search' && pending.size >= 8)
     return Promise.reject(new Error('Search queue full. Retry after pending scans finish.'))
-  if (lane === 'context' && pending.size >= 64) return Promise.reject(new Error('Context queue full'))
+  if (lane === 'context' && pending.size >= 64)
+    return Promise.reject(new Error('Context queue full'))
   worker.ref()
   return new Promise((resolve, reject) => {
     const id = ++sequence
@@ -115,7 +122,7 @@ function dispatchWorkspaceRequest<T extends WorkspaceRequest>(
       },
       lane === 'index' ? 180_000 : lane === 'search' ? 20000 : 60_000
     )
-    pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer })
+    pending.set(id, { progress, resolve: resolve as (value: unknown) => void, reject, timer })
     try {
       worker.postMessage({ id, request })
     } catch (error) {
@@ -158,10 +165,11 @@ export async function disposeWorkspaceWorkers(): Promise<void> {
 
 /** Index memory is accounted by the main process, not an isolated worker copy of the governor. */
 export async function workspaceRequest<T extends WorkspaceRequest>(
-  request: T
+  request: T,
+  progress?: Pending['progress']
 ): Promise<WorkspaceResult<T>> {
   if (request.type !== 'index' && request.type !== 'patch-index')
-    return dispatchWorkspaceRequest(request)
+    return dispatchWorkspaceRequest(request, progress)
   if (stopping) throw new Error('Eris is shutting down')
   const lease = await acquireInferenceLease({
     workload: 'index',

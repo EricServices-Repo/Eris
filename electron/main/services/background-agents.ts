@@ -37,6 +37,7 @@ import {
   workspaceKey
 } from './workspace-trust'
 import { addAgentWorktree, diffWorktree, mergeAgentBranch, removeAgentWorktree } from './worktrees'
+import { verifyIntegration } from './integrated-check'
 import { acquireProjectWrite } from './agent/task-scheduler'
 import { logError, logInfo } from './logger'
 import { activeDiagnosticsScope } from './model-transport'
@@ -632,7 +633,7 @@ export function discardBackgroundJob(
   return work
 }
 
-function integrationBlock(job:BackgroundJob):string | undefined {
+export function integrationBlock(job: BackgroundJob): string | undefined {
   if (job.status !== 'done') return 'Only finished jobs can be merged'
   if (sharesWorktree(job)) return
   if (descendantsOf(job.id).some((child) => active.has(child.id)))
@@ -643,12 +644,13 @@ function integrationBlock(job:BackgroundJob):string | undefined {
 
 export async function mergeBackgroundJob(
   id: string,
-  review?: { source: string; destination: string }
+  review?: { source: string; destination: string },
+  approve?: (command: string) => Promise<boolean>
 ): Promise<BackgroundJob> {
   const job = jobs.get(id)
   if (!job) throw new Error('Job not found')
-  const blocked=integrationBlock(job)
-  if(blocked) throw new Error(blocked)
+  const blocked = integrationBlock(job)
+  if (blocked) throw new Error(blocked)
   if (sharesWorktree(job)) {
     return upsert({
       ...job,
@@ -696,6 +698,15 @@ export async function mergeBackgroundJob(
           priorOutcome.dependencies!.files.find((file) => file.path === path)?.digest ===
           integratedEvidence.files.find((file) => file.path === path)?.digest
       )
+    const integratedCheck = approve
+      ? await verifyIntegration(
+          job.workspacePath,
+          merged.commit ?? '',
+          job.filesTouched,
+          getResolvedSettings(job.workspacePath).agent.verificationByRoot,
+          approve
+        )
+      : undefined
     let cleanupError = ''
     if (paths.length && !matchesChild) {
       const warning =
@@ -707,6 +718,8 @@ export async function mergeBackgroundJob(
         actionLog: [...job.actionLog, warning]
       })
       throw new Error(warning)
+    } else if (integratedCheck && integratedCheck.status !== 'passed') {
+      cleanupError = 'Review integrated check before discarding the worktree.'
     } else {
       try {
         await removeAgentWorktree(job.workspacePath, { path: job.worktreePath, branch: job.branch })
@@ -714,19 +727,33 @@ export async function mergeBackgroundJob(
         cleanupError = String(error)
       }
     }
-    const integratedReceipt = priorOutcome
-      ? {
-          ...priorOutcome.receipt,
-          status: 'merged' as const,
-          integration: 'integrated' as const,
-          observed: Boolean(matchesChild),
-          verification:
-            priorOutcome.receipt.verification === 'passed'
-              ? ('stale' as const)
-              : priorOutcome.receipt.verification,
-          unresolved: ['Re-run verification in the integrated workspace.']
+    const integratedReceipt: NonNullable<BackgroundJob['outcome']>['receipt'] | undefined =
+      priorOutcome
+        ? {
+            ...priorOutcome.receipt,
+            status: 'merged' as const,
+            integration: 'integrated' as const,
+            observed: Boolean(matchesChild),
+            verification:
+              priorOutcome.receipt.verification === 'passed'
+                ? ('stale' as const)
+                : priorOutcome.receipt.verification,
+            unresolved: ['Re-run verification in the integrated workspace.']
+          }
+        : undefined
+    if (integratedReceipt && integratedCheck) {
+      integratedReceipt.verification = integratedCheck.status
+      integratedReceipt.unresolved =
+        integratedCheck.status === 'passed' ? [] : ['Review the integrated check.']
+      integratedReceipt.checks = [
+        {
+          id: 'integrated',
+          command: integratedCheck.detail.split('\n')[0]!.slice(0, 500),
+          state: integratedCheck.status === 'not-run' ? 'stale' : integratedCheck.status,
+          digest: outcomeDigest(integratedCheck)
         }
-      : undefined
+      ]
+    }
     if (integratedReceipt) integratedReceipt.resultRevision = outcomeDigest(integratedReceipt)
     return upsert({
       ...job,
@@ -738,6 +765,7 @@ export async function mergeBackgroundJob(
         : priorOutcome,
       status: 'merged',
       integration,
+      integratedCheck,
       worktreeRetained: Boolean(cleanupError),
       liveStatus: cleanupError ? 'Merged · cleanup pending: ' + cleanupError : 'Merged',
       actionLog: [...job.actionLog, 'Merged into current branch']

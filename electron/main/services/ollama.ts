@@ -1,3 +1,4 @@
+import { offline, loopbackRequest, offlineReason } from './offline'
 /**
  * Ollama model management — pull/list/delete local models from inside Eris so
  * users can run more local models without a terminal. Talks to Ollama's native
@@ -258,6 +259,7 @@ async function ollamaApiFetch(
     ...(init.body ? { 'Content-Type': 'application/json' } : {}),
     ...init.headers
   }
+  if (offline() && !loopbackRequest(url)) throw Error(offlineReason)
   const method = init.method || 'GET'
 
   try {
@@ -272,7 +274,7 @@ async function ollamaApiFetch(
         headers,
         body: init.body,
         signal: init.signal,
-        redirect: 'follow'
+        redirect: offline() ? 'error' : 'follow'
       })
     }
   } catch (err) {

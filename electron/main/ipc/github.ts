@@ -1,6 +1,7 @@
+import { githubDashboard } from '../services/github-dashboard'
 import { ipcMain, shell } from 'electron'
 import { getResolvedSettings, setSettings } from '../services/settings'
-import { gitStatus } from '../services/git-service'
+import { gitStatus, runGit } from '../services/git-service'
 import {
   buildLinkState,
   cloneUrlHttps,
@@ -19,6 +20,31 @@ import { appState } from '../app-state'
 import { getSecret, storeSecret } from './shared'
 
 export function registerGithubIpc(): void {
+  ipcMain.handle('github:dashboard', async (event) => {
+    const root = appState.currentWorkspace
+    if (
+      !root ||
+      event.sender !== appState.mainWindow?.webContents ||
+      event.senderFrame !== event.sender.mainFrame
+    )
+      throw Error('Open a workspace')
+    const settings = getResolvedSettings(root)
+    const ref = parseGithubRepo(settings.github.repository, settings.github.host)
+    const token = settings.github.tokenRef ? getSecret(settings.github.tokenRef) : null
+    if (!ref || !token) throw Error('Link GitHub first')
+    const head = async () => (await runGit(root, ['rev-parse', 'HEAD'])).stdout.trim()
+    const sha = await head(),
+      branch = (await gitStatus(root)).branch
+    if (!branch || !/^[a-f0-9]{40,64}$/.test(sha)) throw Error('Select a local branch first')
+    const data = await githubDashboard(ref, token, branch, sha)
+    if (
+      appState.currentWorkspace !== root ||
+      sha !== (await head()) ||
+      branch !== (await gitStatus(root)).branch
+    )
+      throw Error('Branch changed. Refresh GitHub.')
+    return data
+  })
   ipcMain.handle('github:listPullRequests', async () => {
     if (!appState.currentWorkspace) return { ok: false, error: 'No workspace open', pullRequests: [] }
     const settings = getResolvedSettings(appState.currentWorkspace)

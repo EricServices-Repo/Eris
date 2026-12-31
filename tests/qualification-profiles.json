@@ -140,6 +140,7 @@
         "tests/retained-sequence.test.ts",
         "tests/code-chunker.test.ts",
         "tests/code-vector-index.test.ts",
+        "tests/workspace-workflows.test.ts",
         "tests/agent-browser-policy.test.ts",
         "tests/foreground-lanes.test.ts",
         "tests/dev-servers.test.ts",

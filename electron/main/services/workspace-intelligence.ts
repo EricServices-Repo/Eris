@@ -1,5 +1,5 @@
 import type { ScoreDocuments } from './cpu-search'
-import { codeScorer, scoreDocuments } from './cpu-search'
+import { codeScorer } from './cpu-search'
 import { semanticCode } from './semantic-code'
 import { bestRank } from './code-chunker'
 import { ensureCodeIndexAsync } from './code-index'
@@ -49,6 +49,8 @@ export async function inspectWorkspace(
     .filter((path) => !shouldSkipWorkspacePath(workspacePath, path))
     .slice(0, maxFiles)
   const index = options?.cpu || options?.provider ? await ensureCodeIndexAsync(workspacePath).catch(() => null) : null
+  const cached = codeScorer(workspacePath)
+  const ephemeral = codeScorer()
   let coverage = ''
   const learned = index
     ? await semanticCode(
@@ -56,10 +58,7 @@ export async function inspectWorkspace(
         [...new Set([...lexical, ...index.files])],
         query,
         (q, docs, signal) =>
-          (
-            options?.provider ??
-            (options?.cacheCode?.() ? codeScorer(workspacePath) : scoreDocuments)
-          )(q, docs, signal),
+          (options?.provider ?? (options?.cacheCode?.() ? cached : ephemeral))(q, docs, signal),
         options?.signal,
         Boolean(options?.provider),
         (visited, total) => {

@@ -215,6 +215,28 @@ export type UsageSnapshot = {
 }
 
 export interface IdeApi {
+  offlinePolicy(enabled?: boolean): Promise<{ active: boolean; enabled: boolean }>
+  githubDashboard(): Promise<{ sha: string; rows: import('./workbench').GithubRow[] }>
+  stopTests(): Promise<void>
+  discoverTests(): Promise<import('./workbench').TestGroup[]>
+  runTests(
+    targets: Array<{ file: string; line?: number }>
+  ): Promise<import('./workbench').SuiteReport>
+  outsideChatMessage: (thread: string, message: string, ordinal: number) => Promise<string>
+  searchSavedChats(
+    query: import('./workbench').ChatQuery
+  ): Promise<{ hits: import('./workbench').ChatHit[]; skipped: string[] }>
+  previewReplacement(
+    find: string,
+    replacement: string,
+    include: string,
+    exclude: string
+  ): Promise<import('./review-regions').ReviewPlan>
+  previewJobFiles(id: string): Promise<import('./review-regions').ReviewPlan>
+  applyReviewedFiles(
+    token: string,
+    selected: import('./review-regions').ReviewSelection[]
+  ): Promise<string>
   localImageStatus: () => Promise<LocalImageStatus>
   setupLocalImageRuntime: (options?: {
     backend: 'auto' | 'cpu' | 'cuda'
@@ -273,7 +295,7 @@ export interface IdeApi {
   setSecret: (key: string, value: string) => Promise<boolean>
   hasSecret: (key: string) => Promise<boolean>
   listTree: (root: string, maxDepth?: number) => Promise<FileEntry[]>
-  previewFileBytes: (path:string)=>Promise<void>
+  previewFileBytes: (path: string) => Promise<void>
   readFile: (
     path: string
   ) => Promise<{ path: string; content: string; name: string; language: string }>
@@ -920,16 +942,29 @@ export interface IdeApi {
       fqName: string
     }>
   }>
-  cancelSearch:(id:string)=>Promise<void>
+  cancelSearch: (id: string) => Promise<void>
+  onSearchProgress: (
+    cb: (batch: {
+      id: string
+      paths: string[]
+      hits: Array<{ path: string; line: number; text: string }>
+    }) => void
+  ) => () => void
   searchGrep: (
     pattern: string,
-    glob?: string,id?:string
+    glob?: string,
+    id?: string,
+    limit?: number
   ) => Promise<{
     ok: boolean
     detail: string
     hits: Array<{ path: string; line: number; text: string }>
   }>
-  searchGlob: (pattern: string,id?:string) => Promise<{ ok: boolean; detail: string; paths: string[] }>
+  searchGlob: (
+    pattern: string,
+    id?: string,
+    limit?: number
+  ) => Promise<{ ok: boolean; detail: string; paths: string[] }>
   searchSymbols: (query: string) => Promise<{
     ok: boolean
     detail: string
@@ -996,7 +1031,8 @@ export interface IdeApi {
   readJobFile: (id: string, path: string) => Promise<string>
   mergeBackgroundJob: (
     id: string,
-    review?: { source: string; destination: string }
+    review?: { source: string; destination: string },
+    verify?: boolean
   ) => Promise<BackgroundJob>
   backgroundJobDiff: (id: string) => Promise<{
     review?: { source: string; destination: string }

@@ -1,3 +1,4 @@
+import { requireOnline } from './offline'
 import { setDefaultResultOrder } from 'dns'
 import {
   copyFileSync,
@@ -358,6 +359,7 @@ export async function downloadFetch(
   url: string,
   init: { signal?: AbortSignal; headers?: Record<string, string> } = {}
 ): Promise<DownloadResponse> {
+  requireOnline()
   const headers = {
     'User-Agent': 'Eris-IDE/0.2 (desktop; model-download)',
     Accept: 'application/octet-stream,*/*',

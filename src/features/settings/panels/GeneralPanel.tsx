@@ -16,6 +16,13 @@ export function GeneralPanel({
   onClose: () => void
   onRerunSetup?: () => void
 }) {
+  const [network, setNetwork] = useState<{ active: boolean; enabled: boolean }>()
+  useEffect(() => {
+    void window.ide
+      .offlinePolicy?.()
+      .then(setNetwork)
+      .catch(() => {})
+  }, [])
   const [trust, setTrust] = useState<Awaited<ReturnType<typeof window.ide.getWorkspaceTrust>>>()
   useEffect(() => {
     void window.ide
@@ -56,9 +63,30 @@ export function GeneralPanel({
   return (
     <SettingsPage>
       <SettingsSection
-        title="Command permissions"
-        description={controls['agent.commandApproval']}
+        title="Offline mode"
+        description="Applies to all workspaces on this device. Local GGUF and loopback model servers remain available. External providers, account services, Git, downloads, web tools, terminal commands, third-party adapters and tests are disabled."
       >
+        <label className="settings-check">
+          <input
+            type="checkbox"
+            checked={network?.enabled ?? false}
+            disabled={!network}
+            onChange={(e) =>
+              void window.ide
+                .offlinePolicy(e.target.checked)
+                .then(setNetwork)
+                .catch((e) => setCredentialError(String(e)))
+            }
+          />
+          Work offline after restart
+        </label>
+        <p role="status">
+          {network?.active ? 'Offline now' : 'Online services available'}
+          {network && network.enabled !== network.active ? ' · Restart required' : ''}
+        </p>
+        <small>Loopback services have their own network settings. Use a local-only provider.</small>
+      </SettingsSection>
+      <SettingsSection title="Command permissions" description={controls['agent.commandApproval']}>
         <p>Effective policy · {resolved.agent.commandApproval}</p>
         <p>
           {trust?.workspacePath || 'No workspace'} · {trust?.grants?.length || 0} workspace grants ·{' '}

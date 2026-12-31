@@ -1,3 +1,4 @@
+import { offline, offlineReason } from './offline'
 import { existsSync } from 'fs'
 import { homedir } from 'os'
 import type { IPty } from 'node-pty'
@@ -53,6 +54,7 @@ export function ensurePtySession(
   name = 'Shell 1',
   spawnOverride?: typeof import('node-pty').spawn
 ): { ok: boolean; error?: string; history?: string } {
+  if (offline()) return { ok: false, error: offlineReason }
   if (typeof name !== 'string' || !/^[\w .-]{1,40}$/.test(name))
     return { ok: false, error: 'Invalid terminal name' }
   const existing = sessions.get(name)

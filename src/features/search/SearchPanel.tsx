@@ -12,6 +12,9 @@ interface Props {
 export function SearchPanel({ open, workspacePath, onClose, onOpenPath }: Props) {
   const [mode, setMode] = useState<Mode>('grep')
   const [query, setQuery] = useState('')
+  const [replacement, setReplacement] = useState('')
+  const [exclude, setExclude] = useState('')
+  const [checkpoint, setCheckpoint] = useState('')
   const [glob, setGlob] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -22,6 +25,7 @@ export function SearchPanel({ open, workspacePath, onClose, onOpenPath }: Props)
   >([])
 
   const active = useRef<string | undefined>(undefined)
+  const [ceiling, setCeiling] = useState(400)
   const [limit, setLimit] = useState(40)
   const stop = useCallback(() => {
     const id = active.current
@@ -29,6 +33,15 @@ export function SearchPanel({ open, workspacePath, onClose, onOpenPath }: Props)
     active.current = undefined
   }, [])
   const revision = useRef(0)
+  useEffect(
+    () =>
+      window.ide.onSearchProgress?.((batch) => {
+        if (batch.id !== active.current) return
+        if (batch.hits.length) setGrepHits((rows) => [...rows, ...batch.hits])
+        if (batch.paths.length) setPaths((rows) => [...rows, ...batch.paths])
+      }),
+    []
+  )
   const invalidate = useCallback(() => {
     revision.current++
     stop()
@@ -41,47 +54,53 @@ export function SearchPanel({ open, workspacePath, onClose, onOpenPath }: Props)
     setError(null)
     return invalidate
   }, [query, mode, workspacePath, glob, open, invalidate])
-  const run = useCallback(async () => {
-    if (!workspacePath || !query.trim()) return
-    stop()
-    const token = ++revision.current
-    setLimit(40)
-    const id = crypto.randomUUID()
-    active.current = id
-    setBusy(true)
-    setError(null)
-    try {
-      if (mode === 'grep') {
-        const r = await window.ide.searchGrep(query.trim(), glob.trim() || undefined, id)
+  const run = useCallback(
+    async (cap = 400) => {
+      if (!workspacePath || !query.trim()) return
+      stop()
+      const token = ++revision.current
+      setLimit(cap === 400 ? 40 : Math.min(ceiling + 40, cap))
+      setCeiling(cap)
+      setGrepHits([])
+      setPaths([])
+      const id = crypto.randomUUID()
+      active.current = id
+      setBusy(true)
+      setError(null)
+      try {
+        if (mode === 'grep') {
+          const r = await window.ide.searchGrep(query.trim(), glob.trim() || undefined, id, cap)
+          if (token !== revision.current) return
+          if (!r.ok) setError(r.detail.split('\n')[0] || 'Search failed')
+          setGrepHits(r.hits || [])
+          setPaths([])
+          setSymbols([])
+        } else if (mode === 'files') {
+          const r = await window.ide.searchGlob(query.trim(), id, cap)
+          if (token !== revision.current) return
+          if (!r.ok) setError(r.detail.split('\n')[0] || 'File search failed')
+          setPaths(r.paths || [])
+          setGrepHits([])
+          setSymbols([])
+        } else {
+          const r = await window.ide.searchSymbols(query.trim())
+          if (token !== revision.current) return
+          setSymbols(r.hits || [])
+          setGrepHits([])
+          setPaths([])
+        }
+      } catch (err) {
         if (token !== revision.current) return
-        if (!r.ok) setError(r.detail.split('\n')[0] || 'Search failed')
-        setGrepHits(r.hits || [])
-        setPaths([])
-        setSymbols([])
-      } else if (mode === 'files') {
-        const r = await window.ide.searchGlob(query.trim(), id)
-        if (token !== revision.current) return
-        if (!r.ok) setError(r.detail.split('\n')[0] || 'File search failed')
-        setPaths(r.paths || [])
-        setGrepHits([])
-        setSymbols([])
-      } else {
-        const r = await window.ide.searchSymbols(query.trim())
-        if (token !== revision.current) return
-        setSymbols(r.hits || [])
-        setGrepHits([])
-        setPaths([])
+        setError(err instanceof Error ? err.message : 'Search failed')
+      } finally {
+        if (token === revision.current) {
+          active.current = undefined
+          setBusy(false)
+        }
       }
-    } catch (err) {
-      if (token !== revision.current) return
-      setError(err instanceof Error ? err.message : 'Search failed')
-    } finally {
-      if (token === revision.current) {
-        active.current = undefined
-        setBusy(false)
-      }
-    }
-  }, [workspacePath, query, glob, mode, stop])
+    },
+    [workspacePath, query, glob, mode, stop, ceiling]
+  )
 
   useEffect(() => {
     if (!open) return
@@ -167,6 +186,80 @@ export function SearchPanel({ open, workspacePath, onClose, onOpenPath }: Props)
         )}
       </form>
       {error && <div className="git-error">{error}</div>}
+      {mode === 'grep' && (
+        <details className="review-file">
+          <summary>Replace literal text across files</summary>
+          <p>
+            Uses the exact search text and include glob above. Reviews eligible workspace text files
+            independently of the result list.
+          </p>
+          <input
+            aria-label="Replace with"
+            placeholder="Replace with"
+            value={replacement}
+            onChange={(e) => setReplacement(e.target.value)}
+          />
+          <input
+            aria-label="Exclude glob"
+            placeholder="Exclude glob"
+            value={exclude}
+            onChange={(e) => setExclude(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn"
+            disabled={busy || !query}
+            onClick={async () => {
+              const version = ++revision.current
+              setBusy(true)
+              setError(null)
+              try {
+                const { applyReview } = await import('../editor/ReviewDialog')
+                const plan = await window.ide.previewReplacement(
+                  query,
+                  replacement,
+                  glob.trim(),
+                  exclude.trim()
+                )
+                if (version !== revision.current) return
+                const id = await applyReview(plan)
+                if (id) {
+                  setCheckpoint(id)
+                  setGrepHits([])
+                }
+              } catch (err) {
+                setError(String(err))
+              } finally {
+                if (version === revision.current) setBusy(false)
+              }
+            }}
+          >
+            Preview replacements
+          </button>
+          {checkpoint && (
+            <button
+              className="btn"
+              type="button"
+              onClick={async () => {
+                try {
+                  await window.ide.restoreCheckpoint(checkpoint)
+                  setCheckpoint('')
+                  setGrepHits([])
+                } catch (err) {
+                  setError(String(err))
+                }
+              }}
+            >
+              Undo replacement
+            </button>
+          )}
+        </details>
+      )}
+      {!busy && ceiling < 4000 && Math.max(grepHits.length, paths.length) >= ceiling && (
+        <button type="button" className="btn" onClick={() => void run(Math.min(4000, ceiling * 2))}>
+          Extend scan to {Math.min(4000, ceiling * 2)} results
+        </button>
+      )}
       {Math.max(grepHits.length, paths.length, symbols.length) > limit && (
         <button type="button" className="btn" onClick={() => setLimit((n) => n + 40)}>
           Show more results

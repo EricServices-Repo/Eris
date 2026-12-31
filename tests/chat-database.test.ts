@@ -32,6 +32,22 @@ afterEach(() => {
 })
 
 describe('transactional chat storage', () => {
+  it('searches unloaded messages with ordinal and privacy controls and forgets deleted results', () => {
+    db = new ChatDatabase(dir)
+    db.save(thread(800))
+    expect(
+      db.searchMessages({ text: 'Message 15', role: 'assistant', thread: 'history' }, [])[0]
+    ).toMatchObject({ ordinal: 159 })
+    expect(db.searchMessages({ text: 'Message 15' }, ['thread'])).toEqual([])
+    expect(db.savedMessage('thread', '15', 15)).toBe('Message 15')
+    db.memoryControls('thread', { version: 1, pinned: [], forgotten: ['15'], afterOrdinal: 1 })
+    expect(() => db?.savedMessage('thread', '15', 15)).toThrow()
+    expect(db.searchMessages({ text: 'Message 15' }, []).some((m) => m.message === '15')).toBe(
+      false
+    )
+    db.remove('thread')
+    expect(db.searchMessages({ text: 'Message' }, [])).toEqual([])
+  })
   it.each(['legacy', 'staged', 'task', 'transcript'] as const)('recovers the full reply once after restart at %s', async boundary => {
     vi.doMock('../electron/main/services/paths', () => ({ userDataRoot: () => dir }))
     try {

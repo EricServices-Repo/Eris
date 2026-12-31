@@ -1,3 +1,4 @@
+import { browserRequestAllowed } from './offline'
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, dialog, Menu, session } from 'electron'
 import { previewAllows, previewOrigin, previewVerification } from './agent-browser-policy'
@@ -181,7 +182,9 @@ export class AgentBrowser {
     isolated.setPermissionCheckHandler(() => false)
     isolated.on('will-download', (event) => event.preventDefault())
     isolated.webRequest.onBeforeRequest((details, callback) => {
-      callback({ cancel: !previewAllows(details.url, target.origin) })
+      callback({
+        cancel: !browserRequestAllowed(details.url) || !previewAllows(details.url, target.origin)
+      })
     })
     const record = (line: string) => {
       this.network.push(line.slice(0, 300))

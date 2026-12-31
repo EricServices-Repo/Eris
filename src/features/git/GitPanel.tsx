@@ -1,3 +1,4 @@
+import { GithubDashboard } from './GithubDashboard'
 import { useCallback, useEffect, useState } from 'react'
 
 export interface GitStatusEntry {
@@ -140,6 +141,7 @@ export function GitPanel({
         </div>
       </div>
 
+      {linked && github?.hasToken && <GithubDashboard key={workspacePath} open={onOpenPath} />}
       <div className="github-git-bar">
         {linked ? (
           <>

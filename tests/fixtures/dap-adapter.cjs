@@ -1,6 +1,7 @@
 const mode = process.argv[2]
 let input = Buffer.alloc(0),
   sequence = 0,
+  line = 1,
   reverse
 function send(value) {
   const body = Buffer.from(JSON.stringify(value)),
@@ -55,7 +56,7 @@ process.stdin.on('data', (chunk) => {
         exceptionBreakpointFilters: [{ filter: 'uncaught', label: 'Uncaught' }]
       },
       stackTrace: {
-        stackFrames: [{ id: 1, name: 'fixtureFrame', source: { path: __filename }, line: 1 }]
+        stackFrames: [{ id: 1, name: 'fixtureFrame', source: { path: __filename }, line }]
       },
       scopes: { scopes: [{ name: 'Local', variablesReference: 1 }] },
       variables: { variables: [{ name: 'fixture', value: '42' }] },
@@ -72,6 +73,11 @@ process.stdin.on('data', (chunk) => {
     if (request.command === 'initialize') event('initialized')
     if (request.command === 'launch' || request.command === 'attach')
       event('stopped', { threadId: 1, reason: 'entry' })
+    if (['stepIn', 'next', 'stepOut'].includes(request.command)) {
+      line = { stepIn: 3, next: 4, stepOut: 7 }[request.command]
+      event('continued')
+      event('stopped', { threadId: 1, reason: 'step' })
+    }
     if (request.command === 'continue') event('continued')
     if (request.command === 'disconnect') setTimeout(() => process.exit(0), 20)
   }

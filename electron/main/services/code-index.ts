@@ -3,6 +3,7 @@ import { join, relative, sep } from 'path'
 import { workspaceConfigDir } from './paths'
 import { logInfo } from './logger'
 import { suppressWatcherFor } from './workspace-watcher'
+import { invalidateChunks } from './semantic-code'
 import { hashEmbed } from './hash-embeddings'
 import {
   HASH_EMBEDDING_SPACE,
@@ -227,6 +228,7 @@ function scheduleBackgroundRebuild(workspacePath: string): void {
  * Pass relative paths for incremental patching; omit for a full background rebuild.
  */
 export function notifyWorkspaceFilesChanged(workspacePath: string, changedRels?: string[]): void {
+  invalidateChunks(workspacePath, changedRels)
   if (!changedRels || changedRels.length === 0) {
     scheduleBackgroundRebuild(workspacePath)
     return

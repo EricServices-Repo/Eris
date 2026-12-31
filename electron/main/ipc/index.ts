@@ -1,3 +1,4 @@
+import { registerTestExplorer } from './test-explorer'
 import { registerStorageIpc } from './storage'
 import { withPrivilegedRegistration } from './privileged'
 import { registerImageIpc } from './images'
@@ -53,6 +54,7 @@ function registerHandlers(): void {
   registerEricServicesIpc()
   registerMcpIpc()
   registerSearchIpc()
+  registerTestExplorer()
   registerAiIpc()
   registerDebugIpc()
   registerContextIpc()

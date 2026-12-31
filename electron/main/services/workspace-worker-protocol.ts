@@ -4,6 +4,8 @@ import type { IndexRecord } from './code-index'
 
 export type ChatPage = { before?: number; limit?: number }
 interface AdditionalWorkspaceResults {
+  'chat-outside-message': string
+  'chat-search': ReturnType<import('./chat-database').ChatDatabase['searchMessages']>
   grep: Awaited<ReturnType<typeof import('./workspace-scan').workspaceGrep>>
   glob: ReturnType<typeof import('./workspace-scan').workspaceGlob>
   'context-archive-search': import('../../../src/shared/archive-context').ArchiveContextSearch
@@ -22,8 +24,30 @@ interface AdditionalWorkspaceResults {
   'context-release': boolean
 }
 export type WorkspaceRequest =
-  | { type: 'grep'; stop?:Int32Array;root: string; pattern: string; glob?: string }
-  | { type: 'glob'; stop?:Int32Array;root: string; pattern: string }
+  | { type: 'chat-outside-message'; dir: string; thread: string; message: string; ordinal: number }
+  | {
+      type: 'chat-search'
+      dir: string
+      query: import('../../../src/shared/workbench').ChatQuery
+      excluded: string[]
+    }
+  | {
+      type: 'grep'
+      limit?: number
+      stream?: boolean
+      stop?: Int32Array
+      root: string
+      pattern: string
+      glob?: string
+    }
+  | {
+      type: 'glob'
+      stream?: boolean
+      limit?: number
+      stop?: Int32Array
+      root: string
+      pattern: string
+    }
   | import('./process-recall').ProcessRecall
   | { type: 'context-release'; key?: string }
   | { type: 'tree'; root: string; maxDepth: number }
@@ -134,7 +158,16 @@ interface AdditionalWorkspaceResults {
   'context-evidence-capture': import('../../../src/shared/context-evidence').ContextEvidence
   'context-evidence-validate': boolean[]
 }
-export type WorkspaceReply = { id: number; result?: unknown; error?: string }
+export type SearchProgress = {
+  paths: string[]
+  hits: Array<{ path: string; line: number; text: string }>
+}
+export type WorkspaceReply = {
+  id: number
+  progress?: SearchProgress
+  result?: unknown
+  error?: string
+}
 
 interface AdditionalWorkspaceResults {
   shutdown: boolean

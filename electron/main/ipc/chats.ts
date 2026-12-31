@@ -67,6 +67,64 @@ function chatWorkspace(requested: string | null | undefined): string | null {
 }
 
 export function registerChatsIpc(): void {
+  ipcMain.handle('chat:search-saved', async (event, input) => {
+    if (
+      event.sender !== appState.mainWindow?.webContents ||
+      event.senderFrame !== event.sender.mainFrame
+    )
+      throw Error('Open the main window')
+    const query = z
+      .object({
+        text: z.string().trim().min(1).max(256),
+        role: z.enum(['user', 'assistant']).optional(),
+        since: z.number().finite().optional(),
+        project: z.string().max(256).optional(),
+        thread: z.string().max(256).optional()
+      })
+      .strict()
+      .parse(input)
+    const { getAppState } = await import('../services/workspace')
+    const { existsSync } = await import('node:fs')
+    const projects = [...getAppState().workspaces, { id: '', name: 'Outside projects', path: null }]
+    const selected = getResolvedSettings(null).ericServices
+    const hits: import('../../../src/shared/workbench').ChatHit[] = []
+    const skipped: string[] = []
+    for (const { id, name, path } of projects) {
+      if (
+        selected.excludedProjects?.includes(id) ||
+        (query.project && !name.toLocaleLowerCase().includes(query.project.toLocaleLowerCase()))
+      )
+        continue
+      const dir = path ? workspaceChatsDir(path) : userChatsDir()
+      if (!existsSync(dir)) continue
+      try {
+        const matches = await workspaceRequest({
+          type: 'chat-search',
+          dir,
+          query,
+          excluded: selected.excludedChats ?? []
+        })
+        hits.push(...matches.map((m) => ({ ...m, project: id, name })))
+      } catch {
+        skipped.push(name)
+      }
+    }
+    return { hits: hits.sort((a, b) => b.createdAt - a.createdAt).slice(0, 100), skipped }
+  })
+  ipcMain.handle('chat:outside-message', async (event, thread, message, ordinal) => {
+    if (
+      event.sender !== appState.mainWindow?.webContents ||
+      event.senderFrame !== event.sender.mainFrame ||
+      typeof thread !== 'string' ||
+      typeof message !== 'string' ||
+      !Number.isSafeInteger(ordinal) ||
+      ordinal < 0 ||
+      getResolvedSettings(null).ericServices.excludedChats?.includes(thread)
+    )
+      throw Error('Message unavailable')
+    const dir = userChatsDir()
+    return workspaceRequest({ type: 'chat-outside-message', dir, thread, message, ordinal })
+  })
   ipcMain.on('contextMemory:rendererHistory', (event, bytes: unknown) => {
     if (
       !appState.mainWindow ||

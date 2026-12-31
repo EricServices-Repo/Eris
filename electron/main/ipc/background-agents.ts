@@ -1,12 +1,17 @@
+import type { ReviewPlan, ReviewSelection } from '../../../src/shared/review-regions'
+import { acquireProjectWrite } from '../services/agent/task-scheduler'
+import { replacementPlan, worktreePlan, applyPlan } from '../services/review-plan'
 import { resolveInWorkspace } from '../services/workspace-fs'
 import { workspaceRequest } from '../services/workspace-worker-client'
-import { ipcMain } from 'electron'
+import { isWorkspaceTrusted } from '../services/workspace-trust'
+import { dialog, ipcMain } from 'electron'
 import { appState } from '../app-state'
 import { getSecret } from './shared'
 import type { EnqueueBackgroundJobRequest } from '../../../src/shared/background-agents'
 import { formatJobResultForChat } from '../../../src/shared/agent-orchestration'
 import {
   backgroundJobDiff,
+  integrationBlock,
   getBackgroundJob,
   bringJobIntoChat,
   configureBackgroundAgents,
@@ -55,6 +60,63 @@ export function registerBackgroundAgentsIpc(): void {
       throw new Error('Job is unavailable in this workspace')
     return job
   }
+  let preview: { root: string; plan: ReviewPlan; expires: number } | undefined
+  function reviewRoot(event: Electron.IpcMainInvokeEvent) {
+    const root = appState.currentWorkspace
+    if (
+      !root ||
+      event.sender !== appState.mainWindow?.webContents ||
+      event.senderFrame !== event.sender.mainFrame
+    )
+      throw Error('Open the workspace before reviewing changes')
+    return root
+  }
+  function remember(root: string, plan: ReviewPlan) {
+    if (root !== appState.currentWorkspace) throw Error('Workspace changed')
+    preview = { root, plan, expires: Date.now() + 600000 }
+    return plan
+  }
+  ipcMain.handle('review:replace', async (event, find, replacement, include, exclude) => {
+    const root = reviewRoot(event)
+    if (
+      ![find, replacement, include, exclude].every((v) => typeof v === 'string' && v.length <= 4096)
+    )
+      throw Error('Invalid replacement request')
+    const scan = await workspaceRequest({ type: 'glob', root, pattern: '**/*', limit: 8000 })
+    if (!scan.ok)
+      throw Error('File scan incomplete. Replacement requires a complete text file list.')
+    return remember(
+      root,
+      await replacementPlan(root, scan.paths, find, replacement, include, exclude)
+    )
+  })
+  ipcMain.handle('review:job', async (event, id: string) => {
+    const root = reviewRoot(event)
+    const job = reviewedJob(event, id)
+    const blocked = integrationBlock(job)
+    if (blocked || !job.branch || !job.worktreePath || job.worktreePath === root)
+      throw Error(blocked || 'Select an isolated job')
+    return remember(root, await worktreePlan(root, job.branch, job.worktreePath))
+  })
+  ipcMain.handle('review:apply', async (event, token: string, selected: ReviewSelection[]) => {
+    const root = reviewRoot(event),
+      session = preview
+    if (
+      !session ||
+      root !== session.root ||
+      session.expires < Date.now() ||
+      session.plan.token !== token
+    )
+      throw Error('Preview expired. Review the changes again.')
+    preview = undefined
+    const release = await acquireProjectWrite(root)
+    try {
+      if (reviewRoot(event) !== root) throw Error('Workspace changed')
+      return applyPlan(root, session.plan, selected)
+    } finally {
+      release()
+    }
+  })
   ipcMain.handle('agents:readJobFile', async (event, id: string, path: string) => {
     const job = reviewedJob(event, id)
     if (!job.filesTouched.includes(path)) throw new Error('File outside this job')
@@ -64,10 +126,34 @@ export function registerBackgroundAgentsIpc(): void {
     })
     return file.content
   })
-  ipcMain.handle('agents:mergeJob', (event, id: string, review) => {
-    reviewedJob(event, id)
+  ipcMain.handle('agents:mergeJob', (event, id: string, review, verify?: boolean) => {
+    const job = reviewedJob(event, id)
     if (!review) throw new Error('Review the diff first')
-    return mergeBackgroundJob(id, review)
+    return mergeBackgroundJob(
+      id,
+      review,
+      verify === true
+        ? async (command) => {
+            if (
+              !isWorkspaceTrusted(job.workspacePath) ||
+              appState.currentWorkspace !== job.workspacePath
+            )
+              return false
+            const answer = await dialog.showMessageBox({
+              message: 'Run checks on the merged commit?',
+              detail: job.workspacePath + '\n' + command,
+              buttons: ['Skip', 'Run'],
+              cancelId: 0,
+              defaultId: 0
+            })
+            return (
+              answer.response === 1 &&
+              appState.currentWorkspace === job.workspacePath &&
+              isWorkspaceTrusted(job.workspacePath)
+            )
+          }
+        : undefined
+    )
   })
   ipcMain.handle('agents:jobDiff', (event, id: string) =>
     backgroundJobDiff(reviewedJob(event, id).id)
