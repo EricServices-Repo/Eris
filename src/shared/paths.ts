@@ -16,7 +16,6 @@ export function joinWorkspacePath(root: string, rel: string): string {
   if (!root) return part
   if (isAbsPath(part)) return part
   const useWin = /\\/.test(root) && !root.startsWith('/')
-  const sep = useWin ? '\\' : '/'
   const base = root.replace(/[\\/]+$/, '')
   const tail = part.replace(/\\/g, '/').replace(/^\.?\//, '')
   return useWin ? `${base}\\${tail.replace(/\//g, '\\')}` : `${base}/${tail}`

@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSyn
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { bearerToken } from '../cloud-agent/src/bearer'
 import { confinedPath, readBoundedText } from '../cloud-agent/src/workspace-paths'
 const { scan } = createRequire(import.meta.url)('../scripts/check-packaged-secrets.cjs') as {
   scan: (root: string) => void
@@ -108,4 +109,11 @@ describe('cloud command admission', () => {
       detail: expect.stringContaining('delegated cgroup')
     })
   })
+})
+
+it('accepts a single Bearer token across the cloud endpoints', () => {
+  expect(bearerToken('  bEaReR \t test-token  ')).toBe('test-token')
+  for (const header of [undefined, 'Basic test', 'Bearer', 'Bearer   ', 'Bearer test second']) {
+    expect(bearerToken(header)).toBe('')
+  }
 })

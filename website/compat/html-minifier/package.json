@@ -1,0 +1,9 @@
+{
+  "name": "@eris/html-minifier-compat",
+  "private": true,
+  "version": "1.0.0",
+  "main": "index.cjs",
+  "dependencies": {
+    "html-minifier": "5.8.5"
+  }
+}

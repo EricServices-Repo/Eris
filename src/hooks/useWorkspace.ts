@@ -536,7 +536,7 @@ export function useWorkspace({
       revision++
       off()
     }
-  }, [workspacePath])
+  }, [workspacePath, setTabs])
 
   useEffect(() => {
     if (!workspacePath) return

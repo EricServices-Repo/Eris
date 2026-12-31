@@ -6,20 +6,23 @@ const { createHash } = require('node:crypto')
 function inventory(root, alerts = [], ownership = {}) {
   const semver = require('semver')
   const packages = []
-  for (const file of ['package-lock.json', 'cloud-agent/package-lock.json']) {
+  for (const file of ['package-lock.json', 'cloud-agent/package-lock.json', 'website/package-lock.json']) {
     const raw = fs.readFileSync(path.join(root, file), 'utf8')
     const lock = JSON.parse(raw)
     const digest = createHash('sha256').update(raw.replace(/\r\n/g, '\n')).digest('hex')
     for (const [location, entry] of Object.entries(lock.packages)) {
-      if (!location || !entry.version) continue
+      if (!location.startsWith('node_modules/') || !entry.version || entry.link) continue
       const name = entry.name || location.split('node_modules/').pop()
-      const scope = file.includes('/')
-        ? 'retired-worker'
-        : name === 'electron'
-          ? 'desktop-runtime'
-          : entry.dev
-            ? 'tooling'
-            : 'desktop-candidate'
+      const scope =
+        file === 'website/package-lock.json'
+          ? 'website'
+          : file === 'cloud-agent/package-lock.json'
+            ? 'retired-worker'
+            : name === 'electron'
+              ? 'desktop-runtime'
+              : entry.dev
+                ? 'tooling'
+                : 'desktop-candidate'
       packages.push({
         file,
         digest,

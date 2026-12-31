@@ -18,7 +18,6 @@ const script: string[] = []
 let scriptAdvanceMs = 0
 let streamedChunks: string[] = []
 vi.mock('../electron/main/services/chat-runtime', () => ({
-  // eslint-disable-next-line require-yield
   streamModelChat: async function* () {
     if (streamedChunks.length) {
       for (const chunk of streamedChunks.splice(0)) {

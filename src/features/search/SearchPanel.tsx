@@ -33,63 +33,44 @@ export function SearchPanel({ open, workspacePath, onClose, onOpenPath }: Props)
     active.current = undefined
   }, [])
   const revision = useRef(0)
-  useEffect(
-    () =>
-      window.ide.onSearchProgress?.((batch) => {
-        if (batch.id !== active.current) return
-        if (batch.hits.length) setGrepHits((rows) => [...rows, ...batch.hits])
-        if (batch.paths.length) setPaths((rows) => [...rows, ...batch.paths])
-      }),
-    []
-  )
-  useEffect(() => {
+  const invalidate = useCallback(() => {
     revision.current++
+    stop()
+  }, [stop])
+  useEffect(() => {
     setPaths([])
     setGrepHits([])
     setSymbols([])
     setBusy(false)
     setError(null)
-    return () => {
-      revision.current++
-      stop()
-    }
-  }, [query, mode, workspacePath, glob, open, stop])
-  const run = useCallback(
-    async (cap = 400) => {
-      if (!workspacePath || !query.trim()) return
-      stop()
-      const token = ++revision.current
-      setLimit(cap === 400 ? 40 : Math.min(ceiling + 40, cap))
-      setCeiling(cap)
-      setGrepHits([])
-      setPaths([])
-      const id = crypto.randomUUID()
-      active.current = id
-      setBusy(true)
-      setError(null)
-      try {
-        if (mode === 'grep') {
-          const r = await window.ide.searchGrep(query.trim(), glob.trim() || undefined, id, cap)
-          if (token !== revision.current) return
-          if (!r.ok) setError(r.detail.split('\n')[0] || 'Search failed')
-          setGrepHits(r.hits || [])
-          setPaths([])
-          setSymbols([])
-        } else if (mode === 'files') {
-          const r = await window.ide.searchGlob(query.trim(), id, cap)
-          if (token !== revision.current) return
-          if (!r.ok) setError(r.detail.split('\n')[0] || 'File search failed')
-          setPaths(r.paths || [])
-          setGrepHits([])
-          setSymbols([])
-        } else {
-          const r = await window.ide.searchSymbols(query.trim())
-          if (token !== revision.current) return
-          setSymbols(r.hits || [])
-          setGrepHits([])
-          setPaths([])
-        }
-      } catch (err) {
+    return invalidate
+  }, [query, mode, workspacePath, glob, open, invalidate])
+  const run = useCallback(async () => {
+    if (!workspacePath || !query.trim()) return
+    stop()
+    const token = ++revision.current
+    setLimit(40)
+    const id = crypto.randomUUID()
+    active.current = id
+    setBusy(true)
+    setError(null)
+    try {
+      if (mode === 'grep') {
+        const r = await window.ide.searchGrep(query.trim(), glob.trim() || undefined, id)
+        if (token !== revision.current) return
+        if (!r.ok) setError(r.detail.split('\n')[0] || 'Search failed')
+        setGrepHits(r.hits || [])
+        setPaths([])
+        setSymbols([])
+      } else if (mode === 'files') {
+        const r = await window.ide.searchGlob(query.trim(), id)
+        if (token !== revision.current) return
+        if (!r.ok) setError(r.detail.split('\n')[0] || 'File search failed')
+        setPaths(r.paths || [])
+        setGrepHits([])
+        setSymbols([])
+      } else {
+        const r = await window.ide.searchSymbols(query.trim())
         if (token !== revision.current) return
         setError(err instanceof Error ? err.message : 'Search failed')
       } finally {

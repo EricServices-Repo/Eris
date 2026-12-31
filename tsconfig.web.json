@@ -18,6 +18,7 @@
     "types": ["vite/client"]
   },
   "include": [
+    "tests/markdown-message.test.ts",
     "src/**/*", "checks/context-*-check.ts", "checks/capabilities-renderer.tsx",
     "checks/client-renderer.tsx", "checks/ux-renderer.tsx",
     "checks/performance-renderer.tsx", "checks/accessibility-renderer.tsx"

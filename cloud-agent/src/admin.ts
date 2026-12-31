@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { IncomingMessage } from 'http'
 import { config } from './config.js'
+import { bearerToken } from './bearer.js'
 
 let resolvedAdminToken = ''
 let adminTokenSource: 'env' | 'file' | 'none' = 'none'
@@ -70,9 +71,7 @@ export function adminTokenFilePath(): string {
 export function extractAdminToken(req: IncomingMessage): string {
   const header = (req.headers['x-eris-admin-token'] || '').toString().trim()
   if (header) return header
-  const auth = (req.headers.authorization || '').trim()
-  const m = /^Bearer\s+(.+)$/i.exec(auth)
-  return m?.[1]?.trim() || ''
+  return bearerToken(req.headers.authorization)
 }
 
 export function adminKillConfigured(): boolean {

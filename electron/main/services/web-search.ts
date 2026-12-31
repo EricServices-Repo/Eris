@@ -260,11 +260,12 @@ export function designReferenceUrl(text: string): string | undefined {
 
 const PALETTE_SELECTORS = ['body', 'header', 'nav', 'main', 'h1', 'a', 'button', 'footer']
 const PALETTE_PROPERTIES = ['color', 'background-color', 'border-top-color']
-const PALETTE_EXTRACT = `(() => ${JSON.stringify(PALETTE_SELECTORS)}.map(selector => {
+// Keep executable page code constant. The host validates results by the same row and column order.
+const PALETTE_EXTRACT = `(() => ['body', 'header', 'nav', 'main', 'h1', 'a', 'button', 'footer'].map(selector => {
   const element = document.querySelector(selector)
   if (!element) return []
   const styles = getComputedStyle(element)
-  return ${JSON.stringify(PALETTE_PROPERTIES)}.map(property => styles.getPropertyValue(property))
+  return ['color', 'background-color', 'border-top-color'].map(property => styles.getPropertyValue(property))
 }))()`
 
 export function formatDesignPalette(url: string, computed: unknown): string {

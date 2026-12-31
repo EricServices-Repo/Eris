@@ -35,7 +35,7 @@ const cache = new Map<string, { at: number; rules: IgnoreRule[] }>()
 const CACHE_MS = 10_000
 
 function globToRegExp(pattern: string): RegExp {
-  let p = pattern
+  const p = pattern
   // ** matches across segments; * within a segment
   let out = ''
   for (let i = 0; i < p.length; i++) {
