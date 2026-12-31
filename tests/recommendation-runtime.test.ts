@@ -195,12 +195,18 @@ describe('immutable release source', () => {
         : args[1]!.endsWith(':package.json')
           ? JSON.stringify({ version: '1.2.3' })
           : JSON.stringify({ version: '1.2.3', packages: { '': { version: '1.2.3' } } })
+  it.each(['0.7.18', '0.7.19'])('passes the approved signing modes to both CI builders for %s', (version) => {
+    const source = resolveSource(version, (...args) => git(...args).replaceAll('1.2.3', version))
+    expect(source).toMatchObject({ tag: 'v' + version, win_signing: 'unsigned', mac_signing: 'ad-hoc' })
+  })
   it('pins all jobs to the tag SHA and validates committed versions', () => {
     expect(resolveSource('1.2.3', git)).toMatchObject({
       tag: 'v1.2.3',
       build_ref: sha,
       source_sha: sha,
-      tag_sha: sha
+      tag_sha: sha,
+      win_signing: 'signed',
+      mac_signing: 'signed'
     })
     expect(() => resolveSource('1.2.4', git)).toThrow('versions must match')
     expect(() => resolveSource('main;echo unsafe', git)).toThrow('Invalid release tag')
@@ -316,11 +322,11 @@ describe('production signing policy', () => {
     execFileSync('codesign', ['--force', '--sign', '-', '--options', 'runtime', binary])
     expect(() => verifyMacApp(binary, 'ad-hoc')).toThrow()
   }, 30000)
-  it('scopes both signing exceptions to the approved release tag', () => {
+  it('scopes both signing exceptions to the approved release tags', () => {
     const { releaseSigning } = createRequire(import.meta.url)('../scripts/release-source.cjs')
     expect(releaseSigning('win', 'v0.7.18')).toBe('unsigned')
     expect(releaseSigning('mac', 'v0.7.18')).toBe('ad-hoc')
-    for (const tag of ['', '0.7.18', 'v0.7.180', 'v0.7.18-rc', 'v0.7.19', 'v1.0.0']) {
+    for (const tag of ['', '0.7.18', 'v0.7.180', 'v0.7.18-rc', '0.7.19', 'v0.7.19-rc', 'v0.7.190', 'v0.7.20', 'v1.0.0']) {
       expect(releaseSigning('win', tag)).toBe('signed')
       expect(releaseSigning('mac', tag)).toBe('signed')
     }

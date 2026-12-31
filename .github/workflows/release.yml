@@ -39,6 +39,8 @@ jobs:
       source_sha: ${{ steps.ver.outputs.source_sha }}
       tag_sha: ${{ steps.ver.outputs.tag_sha }}
       lock_sha: ${{ steps.ver.outputs.lock_sha }}
+      win_signing: ${{ steps.ver.outputs.win_signing }}
+      mac_signing: ${{ steps.ver.outputs.mac_signing }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -119,8 +121,8 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Build ad hoc signed macOS apps for v0.7.18
-        if: matrix.platform == 'mac' && needs.resolve-version.outputs.tag == 'v0.7.18'
+      - name: Build locally ad hoc signed macOS apps without notarization
+        if: matrix.platform == 'mac' && needs.resolve-version.outputs.mac_signing == 'ad-hoc'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
@@ -131,7 +133,7 @@ jobs:
           node scripts/archive-macos-dev.cjs
 
       - name: Build macOS (dmg + zip)
-        if: matrix.platform == 'mac' && needs.resolve-version.outputs.tag != 'v0.7.18'
+        if: matrix.platform == 'mac' && needs.resolve-version.outputs.mac_signing == 'signed'
         run: |
           set -euo pipefail
           : "${MAC_CERT_P12_BASE64:?Missing Mac signing certificate}" "${MAC_CERT_PASSWORD:?Missing Mac certificate password}"
@@ -146,8 +148,8 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
 
-      - name: Build unsigned Windows installers for v0.7.18
-        if: matrix.platform == 'win' && needs.resolve-version.outputs.tag == 'v0.7.18'
+      - name: Build unsigned Windows installers
+        if: matrix.platform == 'win' && needs.resolve-version.outputs.win_signing == 'unsigned'
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -157,7 +159,7 @@ jobs:
           npm run dist:dev-app:win -- --publish never
 
       - name: Build signed Eris and Eris-Dev Windows installers
-        if: matrix.platform == 'win' && needs.resolve-version.outputs.tag != 'v0.7.18'
+        if: matrix.platform == 'win' && needs.resolve-version.outputs.win_signing == 'signed'
         shell: bash
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
