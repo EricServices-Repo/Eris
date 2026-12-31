@@ -1,3 +1,4 @@
+import { offline } from './offline'
 import { spawn } from 'child_process'
 import { lstatSync, readdirSync, readFileSync } from 'fs'
 import { posix, join, relative, sep } from 'path'
@@ -65,9 +66,14 @@ export function runRg(
   maxResults = 40,
   timeoutMs = 15_000,
   report: (reason: string) => void = () => {},
-  stop?: Int32Array
+  stop?: Int32Array,
+  progress?: (hit: SearchHit) => void
 ): Promise<SearchHit[] | null> {
   return new Promise((resolve) => {
+    if (offline()) {
+      resolve(null)
+      return
+    }
     const args = [
       '--json',
       '--no-config',
@@ -94,6 +100,26 @@ export function runRg(
       env: buildWorkspaceProcessEnv(workspacePath)
     })
     let stdout = ''
+    let consumed = 0
+    const hits: SearchHit[] = []
+    const accept = (line: string) => {
+      if (!line.trim() || hits.length >= maxResults || cancelled(stop)) return
+      try {
+        const row = JSON.parse(line)
+        if (row.type !== 'match' || typeof row.data?.path?.text !== 'string') return
+        const path = row.data.path.text.split(sep).join('/')
+        if (shouldSkipWorkspacePath(workspacePath, path)) return
+        const hit = {
+          path,
+          line: row.data.line_number || 0,
+          text: (row.data.lines?.text || '').replace(/\n$/, '')
+        }
+        hits.push(hit)
+        progress?.(hit)
+      } catch {
+        report('incomplete output')
+      }
+    }
     let stoppedAtLimit = false
     child.stdout.setEncoding('utf8')
     child.stderr.resume()
@@ -114,7 +140,11 @@ export function runRg(
     child.stdout.on('data', (d) => {
       if (stoppedAtLimit) return
       stdout += String(d)
-      if (stdout.length > 2_000_000) {
+      consumed += String(d).length
+      const lines = stdout.split('\n')
+      stdout = lines.pop() ?? ''
+      for (const line of lines) accept(line)
+      if (consumed > 2_000_000) {
         report('output limit')
         stoppedAtLimit = true
         child.kill('SIGTERM')
@@ -134,30 +164,7 @@ export function runRg(
         resolve(null)
         return
       }
-      const hits: SearchHit[] = []
-      for (const line of stdout.split('\n')) {
-        if (!line.trim()) continue
-        try {
-          const row = JSON.parse(line) as {
-            type?: string
-            data?: {
-              path?: { text?: string }
-              line_number?: number
-              lines?: { text?: string }
-            }
-          }
-          if (row.type !== 'match' || !row.data?.path?.text) continue
-          if (shouldSkipWorkspacePath(workspacePath, row.data.path.text)) continue
-          hits.push({
-            path: row.data.path.text.split(sep).join('/'),
-            line: row.data.line_number || 0,
-            text: (row.data.lines?.text || '').replace(/\n$/, '')
-          })
-          if (hits.length >= maxResults) break
-        } catch {
-          report('incomplete output')
-        }
-      }
+      accept(stdout)
       resolve(hits)
     })
   })
@@ -215,7 +222,8 @@ function fallbackGrep(
   globHint?: string,
   maxResults = 40,
   report: (reason: string) => void = () => {},
-  stop?: Int32Array
+  stop?: Int32Array,
+  progress?: (hit: SearchHit) => void
 ): SearchHit[] {
   const re = new RegExp(pattern)
   const files: string[] = []
@@ -237,6 +245,7 @@ function fallbackGrep(
       if ((i & 255) === 0 && cancelled(stop)) return hits
       if (!re.test(lines[i]!)) continue
       hits.push({ path: rel, line: i + 1, text: lines[i]!.slice(0, 240) })
+      progress?.(hits[hits.length - 1]!)
       if (hits.length >= maxResults) return hits
     }
   }
@@ -246,7 +255,12 @@ function fallbackGrep(
 export async function workspaceGrep(
   workspacePath: string,
   pattern: string,
-  options?: { glob?: string; maxResults?: number; stop?: Int32Array }
+  options?: {
+    glob?: string
+    maxResults?: number
+    stop?: Int32Array
+    progress?: (hit: SearchHit) => void
+  }
 ): Promise<{ ok: boolean; detail: string; hits: SearchHit[] }> {
   if (!pattern.trim()) {
     return { ok: false, detail: 'pattern is required', hits: [] }
@@ -268,10 +282,20 @@ export async function workspaceGrep(
     maxResults,
     15000,
     report,
-    options?.stop
+    options?.stop,
+    options?.progress
   )
   const hits =
-    rgHits ?? fallbackGrep(workspacePath, pattern, options?.glob, maxResults, report, options?.stop)
+    rgHits ??
+    fallbackGrep(
+      workspacePath,
+      pattern,
+      options?.glob,
+      maxResults,
+      report,
+      options?.stop,
+      options?.progress
+    )
   if (cancelled(options?.stop)) report('cancelled')
   if (hits.length >= maxResults) report('result limit')
   if (reasons.size)
@@ -305,7 +329,8 @@ export function workspaceGlob(
   workspacePath: string,
   pattern: string,
   maxResults = 80,
-  stop?: Int32Array
+  stop?: Int32Array,
+  progress?: (path: string) => void
 ): { ok: boolean; detail: string; paths: string[] } {
   const raw = pattern.trim() || '**/*'
   invalidateWorkspaceIgnoreCache(workspacePath)
@@ -318,6 +343,7 @@ export function workspaceGlob(
     const rel = relative(workspacePath, abs).split(sep).join('/')
     if (matches(rel, raw)) {
       paths.push(rel)
+      progress?.(rel)
       if (paths.length >= maxResults) break
     }
   }

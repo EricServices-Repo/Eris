@@ -26,6 +26,7 @@ import { displayedTerminalReply, visibleOutcomeAssessment } from '@/shared/poste
 import { chatStream } from '@/state/chat-stream'
 import { useStore } from '@/state/store'
 import { VirtualList } from '@/components/VirtualList'
+import { SavedChats } from './SavedChats'
 import { searchLoadedHistory } from '@/shared/chat-history-search'
 import type { historyView } from '@/shared/chat-history-window'
 import { queuePauseLabel, type QueuePause } from '@/shared/chat-queue'
@@ -330,6 +331,7 @@ interface Props {
   onJumpToLatest?: () => void
   /** Older pages plus the live tail, as produced by historyView. */
   history?: ReturnType<typeof historyView>
+  onSavedHit?: (hit: import('@/shared/workbench').ChatHit) => Promise<string | null>
   onOpenMessage?: (ordinal: number) => Promise<string | null>
   routeLabel: string | null
   composerReady: boolean
@@ -356,7 +358,11 @@ interface Props {
   onSend: (text: string, attachments: ChatAttachment[], skillIds: string[]) => void
   onStop: () => void
   queuedMessages: QueuedChatMessage[]
-  onQueueMessage: (text: string, attachments: ChatAttachment[], skillIds: string[]) => void | Promise<boolean>
+  onQueueMessage: (
+    text: string,
+    attachments: ChatAttachment[],
+    skillIds: string[]
+  ) => void | Promise<boolean>
   onRemoveQueued: (id: string) => void
   /** Why queued messages are waiting instead of being sent (#521). */
   queuePaused?: QueuePause
@@ -550,6 +556,7 @@ export function ChatPanel({
   onJumpToLatest,
   history,
   onOpenMessage,
+  onSavedHit,
   routeLabel,
   composerReady,
   modelsOk = false,
@@ -623,6 +630,14 @@ export function ChatPanel({
       .finally(() => setLoadingHistory(false))
   }
   const [draft, setDraft] = useState('')
+  useEffect(() => {
+    const draftRepair = (event: Event) => {
+      const text = (event as CustomEvent).detail
+      if (typeof text === 'string') setDraft((old) => (old ? old + '\n' + text : text))
+    }
+    window.addEventListener('eris:repair-draft', draftRepair)
+    return () => window.removeEventListener('eris:repair-draft', draftRepair)
+  }, [])
   const [dragging, setDragging] = useState(false)
   const [slashIndex, setSlashIndex] = useState(0)
   const [atIndex, setAtIndex] = useState(0)
@@ -809,7 +824,8 @@ export function ChatPanel({
     setDraft('')
   }
 
-  const canCompose = (composerReady || modelsOk || Boolean(imagePromptFromCommand(draft))) &&
+  const canCompose =
+    (composerReady || modelsOk || Boolean(imagePromptFromCommand(draft))) &&
     (Boolean(draft.trim()) || attachments.length > 0 || activeSkills.length > 0)
   const queueFull = queuedMessages.length >= MAX_QUEUED_MESSAGES
 
@@ -820,13 +836,16 @@ export function ChatPanel({
     byName.set('auto-any', { name: 'auto-any', ready: true })
     if (selectedModel === 'auto') byName.set('auto', { name: 'auto', ready: true })
     for (const model of ready) byName.set(model.name, model)
-    if (selectedModel && !isAutomaticModelSelection(selectedModel) && !isLegacyModelRef(selectedModel) && !byName.has(selectedModel)) {
+    if (
+      selectedModel &&
+      !isAutomaticModelSelection(selectedModel) &&
+      !isLegacyModelRef(selectedModel) &&
+      !byName.has(selectedModel)
+    ) {
       byName.set(selectedModel, {
         name: selectedModel,
         ready: false,
-        source: selectedModel.startsWith('local:')
-          ? 'local'
-          : 'connection'
+        source: selectedModel.startsWith('local:') ? 'local' : 'connection'
       })
     }
     return [...byName.values()]
@@ -834,8 +853,10 @@ export function ChatPanel({
 
   const modelLabel = (m: ModelInfo): string => {
     if (m.name === 'auto-local') return 'Auto (this computer only)'
-    if (m.name === 'auto-any') return executionPolicy(executionSettings, m.name) === 'auto-local'
-      ? 'Auto-any (limited to this computer)' : 'Auto (any connected model)'
+    if (m.name === 'auto-any')
+      return executionPolicy(executionSettings, m.name) === 'auto-local'
+        ? 'Auto-any (limited to this computer)'
+        : 'Auto (any connected model)'
     if (m.name === 'auto') return 'Auto (settings policy)'
     if (m.source === 'local') return m.name
     // Eris Cloud models already carry their `cloud:` name; other providers get theirs.
@@ -873,36 +894,63 @@ export function ChatPanel({
   }, [selectValue, selectedModel, onModelChange])
 
   const policy = executionPolicy(executionSettings, selectValue)
-  const chosen = modelOptions.find(m => m.name === selectValue)!
+  const chosen = modelOptions.find((m) => m.name === selectValue)!
   const restricted = specialist?.tools === 'read' || specialist?.tools === 'none'
-  const access = chatMode === 'answer' ? 'Answer · No tools'
-    : chatMode === 'edit' && restricted ? 'Cannot edit · Choose a writable profile'
-    : chatMode === 'run' && specialist && specialist.tools !== 'full' ? 'Cannot run · Choose a full profile'
-    : chatMode === 'edit' ? 'Edit · May edit files and verify'
-    : chatMode === 'run' ? 'Run · Commands may change files'
-    : chatMode === 'ask' ? 'Ask · Read only'
-    : restricted ? specialist.name + (specialist.tools === 'none' ? ' · Answer only' : ' · Read only')
-      : 'Agent · May edit files'
-  const destination = policy === 'auto-local' ? 'Auto · This computer only'
-    : policy === 'auto-any' ? 'Auto · May use connected providers'
-      : chosen.source === 'local' ? 'Fixed · This computer'
-        : chosen.locality === 'loopback' ? 'Fixed · Local server'
-          : executionSettings?.agent.routing.workspaceLocalOnly ? 'Blocked · Choose a local model'
-            : isErisCloudModelRef(selectValue) ? 'Fixed · Eris Cloud' : 'Fixed · Connected provider'
+  const access =
+    chatMode === 'answer'
+      ? 'Answer · No tools'
+      : chatMode === 'edit' && restricted
+        ? 'Cannot edit · Choose a writable profile'
+        : chatMode === 'run' && specialist && specialist.tools !== 'full'
+          ? 'Cannot run · Choose a full profile'
+          : chatMode === 'edit'
+            ? 'Edit · May edit files and verify'
+            : chatMode === 'run'
+              ? 'Run · Commands may change files'
+              : chatMode === 'ask'
+                ? 'Ask · Read only'
+                : restricted
+                  ? specialist.name +
+                    (specialist.tools === 'none' ? ' · Answer only' : ' · Read only')
+                  : 'Agent · May edit files'
+  const destination =
+    policy === 'auto-local'
+      ? 'Auto · This computer only'
+      : policy === 'auto-any'
+        ? 'Auto · May use connected providers'
+        : chosen.source === 'local'
+          ? 'Fixed · This computer'
+          : chosen.locality === 'loopback'
+            ? 'Fixed · Local server'
+            : executionSettings?.agent.routing.workspaceLocalOnly
+              ? 'Blocked · Choose a local model'
+              : isErisCloudModelRef(selectValue)
+                ? 'Fixed · Eris Cloud'
+                : 'Fixed · Connected provider'
 
   const [launching, setLaunching] = useState(false)
   const [launchError, setLaunchError] = useState('')
   const launchIsolated = async () => {
-    if (!draft.trim() || launching || !workspacePath || chatMode !== 'agent' ||
-      attachments.length || activeSkills.length) return
+    if (
+      !draft.trim() ||
+      launching ||
+      !workspacePath ||
+      chatMode !== 'agent' ||
+      attachments.length ||
+      activeSkills.length
+    )
+      return
     setLaunching(true)
     setLaunchError('')
     try {
       await window.ide.enqueueBackgroundJob({
-        goal: draft.trim(), model: selectValue, mode: 'agent', source: 'chat',
+        goal: draft.trim(),
+        model: selectValue,
+        mode: 'agent',
+        source: 'chat',
         sourceThreadId: activeThread?.id ?? null
       })
-      setDraft((current) => current === draft ? '' : current)
+      setDraft((current) => (current === draft ? '' : current))
       onOpenAgents?.()
     } catch (error) {
       setLaunchError(error instanceof Error ? error.message : 'Could not start an isolated task')
@@ -912,8 +960,12 @@ export function ChatPanel({
   }
   const latest = activeThread?.messages[activeThread.messages.length - 1]
   const result = latest?.role === 'assistant' ? latest.contextResult : undefined
-  const remaining = result && ['stopped', 'incomplete'].includes(result.terminal) &&
-    result.completion?.persistence === 'saved' ? result.completion.remainingFileCount ?? 0 : 0
+  const remaining =
+    result &&
+    ['stopped', 'incomplete'].includes(result.terminal) &&
+    result.completion?.persistence === 'saved'
+      ? (result.completion.remainingFileCount ?? 0)
+      : 0
   const queueSaving = useRef(false)
   const submit = async () => {
     const text = draft.trim()
@@ -925,8 +977,8 @@ export function ChatPanel({
       if (queueFull || queueSaving.current) return
       queueSaving.current = true
       try {
-        if (await onQueueMessage(payload, attachments, skillIds) === false) return
-        setDraft((current) => current === draft ? '' : current)
+        if ((await onQueueMessage(payload, attachments, skillIds)) === false) return
+        setDraft((current) => (current === draft ? '' : current))
       } finally {
         queueSaving.current = false
       }
@@ -978,7 +1030,7 @@ export function ChatPanel({
             aria-label="Find in conversation"
             title="Find in conversation"
             aria-expanded={searchOpen}
-            disabled={!activeThread?.messages.length}
+            disabled={!activeThread?.messages.length && !onSavedHit}
             onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
           >
             <svg
@@ -1160,6 +1212,16 @@ export function ChatPanel({
       )}
 
       <div className="agent-main">
+        {searchOpen && onSavedHit && (
+          <SavedChats
+            open={async (hit) => {
+              const key = await onSavedHit(hit)
+              if (!key) throw Error('Message unavailable or workspace switch cancelled')
+              setRevealMessage((previous) => ({ key, request: (previous?.request ?? 0) + 1 }))
+              setSearchOpen(false)
+            }}
+          />
+        )}
         <div className="agent-messages" data-virtual-scroll>
           {!activeThread && !streaming && !chatError ? (
             <div className="chat-empty agent-welcome">
@@ -1581,7 +1643,7 @@ export function ChatPanel({
                     disabled={launching || !!attachments.length || !!activeSkills.length}
                     onClick={() => void launchIsolated()}
                   >
-                    {launching ? 'Starting…' : 'Run in worktree'}
+                    {launching ? 'Starting…' : 'Preview edits in worktree'}
                   </button>
                   <span>
                     {attachments.length || activeSkills.length

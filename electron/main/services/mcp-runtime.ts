@@ -1,3 +1,4 @@
+import { offline } from './offline'
 import { app } from 'electron'
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
 import type { AppSettings, McpServerConfig } from '../../../src/shared/settings-schema'
@@ -430,6 +431,7 @@ export async function syncMcpRuntime(
   settings: AppSettings,
   workspacePath: string | null
 ): Promise<McpServerStatus[]> {
+  if (offline()) return []
   const enabled = listEnabledMcpServers(settings)
   // Connecting starts host processes or network sessions; diagnostics never
   // connects, and leaves the app session's servers as they are.

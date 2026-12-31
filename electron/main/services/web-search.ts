@@ -1,3 +1,4 @@
+import { browserRequestAllowed } from './offline'
 import { activeDiagnosticsScope } from './model-transport'
 
 const PAGE_TEXT_LIMIT = 12_000
@@ -73,7 +74,9 @@ async function guardedReaderSession() {
   const reader = session.fromPartition(WEB_READER_PARTITION)
   if (!readerSessionGuarded) {
     reader.webRequest.onBeforeRequest((details, callback) =>
-      callback({ cancel: !webReaderRequestAllowed(details.url) })
+      callback({
+        cancel: !browserRequestAllowed(details.url) || !webReaderRequestAllowed(details.url)
+      })
     )
     reader.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
     readerSessionGuarded = true

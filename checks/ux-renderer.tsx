@@ -1,3 +1,8 @@
+import { reviewFiles } from '@/features/editor/ReviewDialog'
+import { TestExplorer } from '@/features/debug/TestExplorer'
+import { GithubDashboard } from '@/features/git/GithubDashboard'
+import { SavedChats } from '@/features/chat/SavedChats'
+import { DebugPanel } from '@/features/debug/DebugPanel'
 import { MemoryPanel } from '@/features/settings/panels/MemoryPanel'
 import { ContextMemorySettingsSchema } from '@/shared/context-memory'
 import type { MemoryUsageStatus } from '@/shared/memory-usage'
@@ -32,12 +37,27 @@ const thread: ChatThread = {
       role: 'assistant',
       content: 'A useful answer.',
       thinking: 'Inspected the project.',
-      contextResult: { terminal: 'stopped', projectRoot: null, taskId: 'a', changedFiles: [],
-        completion: { execution: 'incomplete', verification: 'not-run', persistence: 'saved',
+      contextResult: {
+        terminal: 'stopped',
+        projectRoot: null,
+        taskId: 'a',
+        changedFiles: [],
+        completion: {
+          execution: 'incomplete',
+          verification: 'not-run',
+          persistence: 'saved',
           syntaxCheck: { checked: 1, problems: 0, taskRevision: 1 },
-          previewCheck: { kind: 'visible-text', scope: 'task-preview', taskRevision: 1,
-            requirementIds: ['visible-text-line-1'], status: 'failed' },
-          remainingFileCount: 2, assessment: { status: 'not-run' } } },
+          previewCheck: {
+            kind: 'visible-text',
+            scope: 'task-preview',
+            taskRevision: 1,
+            requirementIds: ['visible-text-line-1'],
+            status: 'failed'
+          },
+          remainingFileCount: 2,
+          assessment: { status: 'not-run' }
+        }
+      },
       model: 'fixture'
     }
   ]
@@ -51,7 +71,13 @@ Object.assign(window, {
     })
   }
 })
-function Fixture({ modelsReady = true, reviewer = false }: { modelsReady?: boolean; reviewer?: boolean }) {
+function Fixture({
+  modelsReady = true,
+  reviewer = false
+}: {
+  modelsReady?: boolean
+  reviewer?: boolean
+}) {
   const [mode, setMode] = useState<ChatMode>('agent')
   return (
     <div id="layout-fixture" style={{ width: 640 }}>
@@ -210,7 +236,9 @@ async function checkEmptyModelComposer() {
       services: [{ id: 'ollama', name: 'Ollama', models: ['qwen'] }],
       recommended: null
     }),
-    connectDetectedModelService: async (id: string) => { connection = id }
+    connectDetectedModelService: async (id: string) => {
+      connection = id
+    }
   })
   try {
     root.render(<Fixture modelsReady={false} />)
@@ -224,7 +252,9 @@ async function checkEmptyModelComposer() {
     await tick()
     const send = host.querySelector<HTMLButtonElement>('.composer-send-btn')!
     assert(send.disabled, 'Chat Send must remain disabled with a draft and no model')
-    const connect = [...card.querySelectorAll('button')].find((button) => button.textContent === 'Connect Ollama')
+    const connect = [...card.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Connect Ollama'
+    )
     assert(connect, 'The detected Ollama service must have a one-click connect action')
     connect.click()
     await tick()
@@ -236,10 +266,16 @@ async function checkEmptyModelComposer() {
     assert(policy().includes('May edit files'), 'Agent must disclose edit permission')
     root.render(<Fixture modelsReady reviewer />)
     await tick()
-    assert(policy().includes('Reviewer · Read only') && !policy().includes('May edit files'),
-      'A pinned reviewer must disclose the edit restriction')
+    assert(
+      policy().includes('Reviewer · Read only') && !policy().includes('May edit files'),
+      'A pinned reviewer must disclose the edit restriction'
+    )
     const permissions = host.querySelector<HTMLSelectElement>('[aria-label="Task permissions"]')!
-    for (const [value, label] of [['answer', 'No tools'], ['edit', 'Cannot edit'], ['run', 'Cannot run']] as const) {
+    for (const [value, label] of [
+      ['answer', 'No tools'],
+      ['edit', 'Cannot edit'],
+      ['run', 'Cannot run']
+    ] as const) {
       permissions.value = value
       permissions.dispatchEvent(new Event('change', { bubbles: true }))
       await tick()
@@ -384,17 +420,25 @@ window.uxCheck = async () => {
     'Live status must remain visible'
   )
   const layout = document.getElementById('layout-fixture')!
-  assert(layout.textContent?.includes('Syntax and structure checks passed for 1 changed file'),
-    'The transcript must identify syntax-only evidence')
-  assert(layout.textContent?.includes('Requested visible text check failed'),
-    'A passing parser check must not conceal failed visible behavior')
-  const continuation = [...layout.querySelectorAll('button')].find(b => b.textContent === 'Draft continuation')
+  assert(
+    layout.textContent?.includes('Syntax and structure checks passed for 1 changed file'),
+    'The transcript must identify syntax-only evidence'
+  )
+  assert(
+    layout.textContent?.includes('Requested visible text check failed'),
+    'A passing parser check must not conceal failed visible behavior'
+  )
+  const continuation = [...layout.querySelectorAll('button')].find(
+    (b) => b.textContent === 'Draft continuation'
+  )
   assert(continuation, 'Stopped file tasks must offer explicit continuation')
   continuation!.click()
   await tick()
   const draft = layout.querySelector<HTMLTextAreaElement>('.agent-main textarea')!
-  assert(draft.value === 'Continue the remaining files.' && document.activeElement === draft,
-    'Continuation must prepare a draft for review before sending')
+  assert(
+    draft.value === 'Continue the remaining files.' && document.activeElement === draft,
+    'Continuation must prepare a draft for review before sending'
+  )
   assert(!layout.textContent?.includes('Draft continuation'), 'Do not replace a pending draft')
   for (const width of [320, 420, 640, 1000]) {
     layout.style.width = `${width}px`
@@ -441,7 +485,88 @@ window.uxCheck = async () => {
     const editor = document.getElementById('editor-fixture')!
     assert(editor.getBoundingClientRect().height < 64, `Editor toolbar too tall at ${width}`)
   }
+  const review = reviewFiles([
+    { path: 'file.ts', base: 'original', current: 'disk', proposed: 'agent' }
+  ])
+  await tick()
+  const dialog = document.querySelector('dialog.eris-review')!
+  const buttons = Array.from(dialog.querySelectorAll('button'))
+  buttons.find((b) => b.textContent === 'Use proposal')!.click()
+  await tick()
+  dialog.querySelector<HTMLButtonElement>('footer .btn-primary')!.click()
+  assert((await review)[0]?.content === 'agent', 'Selected proposal must be applied')
+  const container = document.body.appendChild(document.createElement('div'))
+  const fixture = createRoot(container)
+  const steps: string[] = []
+  let jumped = false
+  Object.assign(window.ide, {
+    debugListConfigs: async () => [],
+    debugListBreakpoints: async () => [],
+    debugState: async () => ({ paused: true, running: true, output: '' }),
+    debugCapabilities: async () => ({ configured: [] }),
+    onDebugState: () => noop,
+    debugStepInto: async () => steps.push('into'),
+    debugStepOut: async () => steps.push('out'),
+    discoverTests: async () => [{ file: 'fixture.test.ts', tests: [{ name: 'sample', line: 1 }] }],
+    githubDashboard: async () => ({
+      sha: 'abcdef',
+      rows: [{ category: 'Checks', label: 'Local check', state: 'success' }]
+    }),
+    searchSavedChats: async () => ({
+      hits: [
+        {
+          project: 'demo',
+          thread: 'chat',
+          name: 'Demo',
+          message: 'one',
+          title: 'Demo chat',
+          role: 'user',
+          excerpt: 'Saved text',
+          ordinal: 4,
+          createdAt: 1
+        }
+      ],
+      skipped: []
+    })
+  })
+  fixture.render(
+    <>
+      <SavedChats
+        open={async (hit) => {
+          jumped = hit.ordinal === 4
+        }}
+      />
+      <GithubDashboard open={noop} />
+      <TestExplorer open={noop} />
+      <DebugPanel
+        open
+        workspacePath="/fixture"
+        activeFile={null}
+        onClose={noop}
+        onOpenPath={noop}
+      />
+    </>
+  )
+  await tick()
+  const clickLabel = (label: string) =>
+    [...container.querySelectorAll('button')].find((b) => b.textContent === label)!.click()
+  clickLabel('Discover')
+  clickLabel('Refresh GitHub')
+  const input = container.querySelector<HTMLInputElement>('input[name=query]')!
+  input.value = 'demo'
+  input.form!.requestSubmit()
+  await tick()
+  assert(container.textContent?.includes('fixture.test.ts'), 'Test discovery should render files')
+  assert(container.textContent?.includes('Local check'), 'GitHub results should render')
+  container.querySelector<HTMLButtonElement>('.saved-chats .workbench-row')!.click()
+  assert(jumped, 'Saved chat action must pass the matching ordinal')
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11' }))
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11', shiftKey: true }))
+  assert(steps.join(',') === 'into,out', 'Paused debugger shortcuts should step into and out')
+  fixture.unmount()
+  container.remove()
   return {
+    workspaceWorkflows: true,
     memorySettings: true,
     modelReadiness: true,
     responsiveHeaders: true,

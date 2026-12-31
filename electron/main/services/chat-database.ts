@@ -425,13 +425,88 @@ export class ChatDatabase {
                       .digest('hex')
               )
           )
-        const result = { messageId: source.messageId, ordinal: Number(row.ordinal), projectRoot, recommendations }
+        const result = {
+          messageId: source.messageId,
+          ordinal: Number(row.ordinal),
+          projectRoot,
+          recommendations
+        }
         bytes += Buffer.byteLength(JSON.stringify(result))
         if (bytes > 1024 ** 2) break
         found.push(result)
       }
       return { sourceVersion: header, sources: found }
     })
+  }
+  savedMessage(thread: string, message: string, ordinal: number) {
+    const controls = this.memoryControls(thread)
+    const row = this.db
+      .prepare('SELECT body,contextSequence FROM messages WHERE threadId=? AND ordinal=? AND id=?')
+      .get(thread, ordinal, message)
+    if (
+      !row ||
+      controls.forgotten.includes(message) ||
+      ordinal < controls.afterOrdinal ||
+      (controls.afterSequence && Number(row.contextSequence) <= controls.afterSequence)
+    )
+      throw Error('Message unavailable')
+    const m: ChatMessage = JSON.parse(String(row.body))
+    if (!['user', 'assistant'].includes(m.role) || typeof m.content !== 'string')
+      throw Error('Message unavailable')
+    return m.content
+  }
+  searchMessages(query: import('../../../src/shared/workbench').ChatQuery, excluded: string[]) {
+    const needle = query.text.trim().toLocaleLowerCase()
+    const found: Omit<import('../../../src/shared/workbench').ChatHit, 'project' | 'name'>[] = []
+    if (!needle) return found
+    const hidden = new Set(excluded)
+    for (const header of this.list()) {
+      if (
+        hidden.has(header.id) ||
+        (query.thread &&
+          !header.title.toLocaleLowerCase().includes(query.thread.toLocaleLowerCase()))
+      )
+        continue
+      const controls = this.memoryControls(header.id)
+      const forgotten = new Set(controls.forgotten)
+      for (const row of this.db
+        .prepare(
+          'SELECT id,ordinal,body,contextSequence FROM messages WHERE threadId=? AND ordinal>=? ORDER BY ordinal DESC'
+        )
+        .iterate(header.id, controls.afterOrdinal)) {
+        if (
+          forgotten.has(String(row.id)) ||
+          (controls.afterSequence && Number(row.contextSequence) <= controls.afterSequence)
+        )
+          continue
+        let m: ChatMessage
+        try {
+          m = JSON.parse(String(row.body))
+        } catch {
+          continue
+        }
+        if (
+          !['assistant', 'user'].includes(m.role) ||
+          (query.role && m.role !== query.role) ||
+          typeof m.content !== 'string' ||
+          (query.since && m.createdAt < query.since)
+        )
+          continue
+        const at = m.content.toLocaleLowerCase().indexOf(needle)
+        if (at < 0) continue
+        found.push({
+          thread: header.id,
+          title: header.title,
+          message: String(row.id),
+          ordinal: Number(row.ordinal),
+          role: m.role,
+          createdAt: m.createdAt,
+          excerpt: m.content.slice(Math.max(0, at - 55), at + 135)
+        })
+        if (found.length === 100) return found
+      }
+    }
+    return found
   }
   list(): ChatThread[] {
     return (
@@ -571,7 +646,12 @@ export class ChatDatabase {
   journalRead(id: string, ref: string, projectRoot?: string | null) {
     return readJournal(this.db, id, ref, this.contextControls(id), projectRoot)
   }
-  append(id: string, message: ChatMessage, model?: string, anchor?: { sequence: number; createdAt: number }): ChatThread {
+  append(
+    id: string,
+    message: ChatMessage,
+    model?: string,
+    anchor?: { sequence: number; createdAt: number }
+  ): ChatThread {
     return this.transaction(() => {
       const header = this.db.prepare('SELECT * FROM conversations WHERE id = ?').get(id) as
         Header | undefined
@@ -584,13 +664,22 @@ export class ChatDatabase {
       // the same user turn after an already committed answer has been removed.
       if (anchor) {
         const task = message.contextResult?.taskId
-        const tail = this.db.prepare(
-          "SELECT id,contextSequence,json_extract(body,'$.role') AS role,json_extract(body,'$.createdAt') AS createdAt FROM messages WHERE threadId=? AND ordinal=?"
-        ).get(id, header.messageCount - 1)
-        if (!task || message.role !== 'assistant' || message.id !== task + ':assistant' ||
-          !tail || tail.id !== task + ':user' || tail.role !== 'user' ||
-          tail.createdAt !== anchor.createdAt || tail.contextSequence !== anchor.sequence ||
-          header.contextSequence !== anchor.sequence)
+        const tail = this.db
+          .prepare(
+            "SELECT id,contextSequence,json_extract(body,'$.role') AS role,json_extract(body,'$.createdAt') AS createdAt FROM messages WHERE threadId=? AND ordinal=?"
+          )
+          .get(id, header.messageCount - 1)
+        if (
+          !task ||
+          message.role !== 'assistant' ||
+          message.id !== task + ':assistant' ||
+          !tail ||
+          tail.id !== task + ':user' ||
+          tail.role !== 'user' ||
+          tail.createdAt !== anchor.createdAt ||
+          tail.contextSequence !== anchor.sequence ||
+          header.contextSequence !== anchor.sequence
+        )
           throw new Error('The conversation changed before the reply could be saved.')
       }
       this.db

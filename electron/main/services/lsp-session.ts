@@ -1,3 +1,4 @@
+import { requireOnline } from './offline'
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
 import {
   CancellationTokenSource,
@@ -23,6 +24,7 @@ export class LspSession {
     private current: () => boolean,
     exited: () => void
   ) {
+  requireOnline()
     this.proc = spawn(launch.command, launch.args, {
       cwd: root,
       env: launch.env,

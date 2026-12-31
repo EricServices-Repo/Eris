@@ -14,12 +14,26 @@ import {
 import type { WorkspaceRequest } from './services/workspace-worker-protocol'
 
 const recall = new ProcessRecallStore()
-export async function handleWorkspaceRequest(request: WorkspaceRequest): Promise<unknown> {
+export async function handleWorkspaceRequest(
+  request: WorkspaceRequest,
+  progress?: (row: string | import('./services/workspace-scan').SearchHit) => void
+): Promise<unknown> {
   switch (request.type) {
     case 'grep':
-      return workspaceGrep(request.root, request.pattern, { glob: request.glob,stop:request.stop,maxResults:request.stop?400:undefined })
+      return workspaceGrep(request.root, request.pattern, {
+        progress,
+        glob: request.glob,
+        stop: request.stop,
+        maxResults: request.limit ?? (request.stop ? 400 : undefined)
+      })
     case 'glob':
-      return workspaceGlob(request.root, request.pattern,request.stop?400:undefined,request.stop)
+      return workspaceGlob(
+        request.root,
+        request.pattern,
+        request.limit ?? (request.stop ? 400 : undefined),
+        request.stop,
+        progress
+      )
     case 'tree':
       return listTree(request.root, 0, request.maxDepth)
     case 'read':
@@ -89,6 +103,14 @@ export async function handleWorkspaceRequest(request: WorkspaceRequest): Promise
       return chatStorageUsage(request.dir)
     case 'chat-close':
       return closeChatDatabase(request.dir)
+    case 'chat-outside-message':
+      return chatDatabase(request.dir).savedMessage(
+        request.thread,
+        request.message,
+        request.ordinal
+      )
+    case 'chat-search':
+      return chatDatabase(request.dir).searchMessages(request.query, request.excluded)
     case 'chat-list':
       return chatDatabase(request.dir).list()
     case 'chat-get':
@@ -124,7 +146,22 @@ const reply = (value: object) => {
 function receive({ id, request }: Envelope) {
   queue = queue.then(async () => {
     try {
-      reply({ id, result: await handleWorkspaceRequest(request) })
+      const batch: import('./services/workspace-worker-protocol').SearchProgress = {
+        hits: [],
+        paths: []
+      }
+      let first = true
+      const result = await handleWorkspaceRequest(request, (row) => {
+        if (!('stream' in request) || !request.stream) return
+        if (typeof row === 'string') batch.paths.push(row)
+        else batch.hits.push(row)
+        if (first || batch.paths.length + batch.hits.length >= 32) {
+          reply({ id, progress: batch })
+          batch.paths.length = batch.hits.length = 0
+          first = false
+        }
+      })
+      reply({ id, result })
     } catch (error) {
       reply({ id, error: error instanceof Error ? error.message : String(error) })
     }

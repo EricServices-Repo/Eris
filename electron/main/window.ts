@@ -1,3 +1,4 @@
+import { offline } from './services/offline'
 import { app, BrowserWindow, Menu, MenuItem, shell } from 'electron'
 import { join } from 'path'
 import { existsSync } from 'fs'
@@ -151,7 +152,7 @@ export function createWindow(): void {
   appState.mainWindow.webContents.setWindowOpenHandler((details) => {
     // Keep the shell intact — never open assets/binaries in-app
     if (/^https?:/i.test(details.url)) {
-      void shell.openExternal(details.url)
+      if (!offline()) void shell.openExternal(details.url)
     }
     return { action: 'deny' }
   })
@@ -160,7 +161,7 @@ export function createWindow(): void {
   const rejectOffAppNavigation = (event: { preventDefault: () => void }, url: string) => {
     if (isAppRendererUrl(url)) return
     event.preventDefault()
-    if (/^https?:/i.test(url)) void shell.openExternal(url)
+    if (!offline() && /^https?:/i.test(url)) void shell.openExternal(url)
   }
   appState.mainWindow.webContents.on('will-navigate', rejectOffAppNavigation)
   appState.mainWindow.webContents.on('will-redirect', rejectOffAppNavigation)

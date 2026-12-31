@@ -1,3 +1,4 @@
+import { offline, offlineReason } from './offline'
 import { spawnOwnedCommand, signalOwnedCommand } from './owned-command'
 import { isWorkspaceTrusted } from './workspace-trust'
 import { existsSync } from 'fs'
@@ -35,6 +36,16 @@ export function runWorkspaceCommand(
   }
 ): Promise<RunCommandResult> {
   const cmd = command.trim()
+  if (offline())
+    return Promise.resolve({
+      ok: false,
+      code: null,
+      stdout: '',
+      stderr: offlineReason,
+      timedOut: false,
+      command: cmd,
+      executionBoundary: 'blocked'
+    })
   if (!cmd) {
     return Promise.resolve({
       ok: false,

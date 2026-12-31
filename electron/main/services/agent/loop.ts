@@ -1,3 +1,7 @@
+import { completionEvents } from './completion-events'
+import { checkChangedArtifacts } from './artifact-check'
+import { composerManifest, schemaChars } from './tool-manifest'
+import { executeParallelReadTool, PARALLEL_READ_TOOLS, scanText, toolFailureMetadata, type ToolExecutionResult } from './read-dispatch'
 import { mapWithLimit, collectReview } from './read-batch'
 import { rankProviderChunks } from '../embeddings'
 import { contextMemoryStore, sensitive as sensitiveEmbeddingInput } from '../context-memory-store'
@@ -30,7 +34,7 @@ import { acquireProjectWrite } from './task-scheduler'
 import { reportChatActivity } from '../chat-activity'
 import { generateImage, saveImageToWorkspace } from '../image-generation'
 import { ImageSizeSchema } from '../../../../src/shared/image-generation-schema'
-import { existsSync, readFileSync, realpathSync, statSync } from 'fs'
+import { existsSync, realpathSync, statSync } from 'fs'
 import {
   asksForRecommendations,
   asksWhatTheProjectDoes,
@@ -48,13 +52,9 @@ import {
   toolAllowedByPolicy
 } from '../chat-router'
 import { callMcpTool, isMcpToolName, listMcpTools, syncMcpRuntime } from '../mcp-runtime'
-import { workspaceGlob, workspaceGrep } from '../workspace-search'
+import { workspaceGlob } from '../workspace-search'
 import { workspaceRequest } from '../workspace-worker-client'
 
-const scanText = (root: string, pattern: string, opts: { glob?: string }) =>
-  process.type === 'browser' && !activeDiagnosticsScope()
-    ? workspaceRequest({ type: 'grep', root, pattern, glob: opts.glob })
-    : workspaceGrep(root, pattern, opts)
 const scanNames = (root: string, pattern: string) =>
   process.type === 'browser' && !activeDiagnosticsScope()
     ? workspaceRequest({ type: 'glob', root, pattern })
@@ -68,14 +68,13 @@ import {
   setContextSummary
 } from '../workspace-context'
 import { verifyAgentWork } from './verification'
-import { artifactProblem, requiresRequestedCodeVerification, syntaxCheckable } from './requested-files'
+import { requiresRequestedCodeVerification } from './requested-files'
 import type { OpenAIToolDef } from '../chat-runtime'
 import {
   COMPOSER_OPENAI_TOOLS,
   CONTEXT_PULL_TOOLS,
   getToolContract,
   MAX_INLINE_MCP_TOOLS,
-  isVisibleCapability,
   resolveToolCapabilities,
   mcpToolsToOpenAI,
   toolCallJsonSchema,
@@ -150,7 +149,7 @@ import {
 import { decideMidRunAdapt, MID_RUN_ADAPT_BUDGET, shouldConsiderMidRunAdapt } from './mid-run-adapt'
 import { toolFailureRecovery } from './recovery'
 import { confirmUnchanged } from './verified-noop'
-import { classifyToolError, type TypedToolFailure } from './tool-failure'
+import { classifyToolError } from './tool-failure'
 import { findAgent } from '../agents'
 import { sharedPromptBlocks } from '../chat-prompt'
 import { toolProtocolFor } from '../tool-protocol'
@@ -258,141 +257,7 @@ function answerFromProjectFiles(reads: Array<{ path: string; text: string }>): s
   return `From the project files:\n\n${body}`
 }
 
-type ToolExecutionResult = {
-  ok: boolean
-  detail: string
-  mutated: boolean
-  path?: string
-  sourceDigest?: string
-  failure?: TypedToolFailure
-}
-
-export function toolFailureMetadata(
-  detail: string,
-  effect: 'read' | 'workspace' | 'external' | 'command' | 'orchestration',
-  typed?: TypedToolFailure
-): { code: string; retryable: boolean; cause?: string } {
-  // Structured identity wins over message text; an applied effect is never retryable.
-  if (typed && (typed.code !== 'execution_failed' || typed.effectApplied))
-    return {
-      code: typed.code,
-      retryable: typed.retryable,
-      ...(typed.effectApplied ? { cause: 'effect-applied' } : {})
-    }
-  const code = /\bdenied\b|\bblocked\b|no approval handler|reviewer can only/i.test(detail)
-    ? 'permission_denied'
-    : /read required before editing/i.test(detail)
-      ? 'precondition_failed'
-      : /invalid arguments|is required|must be /i.test(detail)
-        ? 'invalid_arguments'
-        : /timed out/i.test(detail)
-          ? 'timeout'
-          : /not found|not connected|no .* available/i.test(detail)
-            ? 'unavailable'
-            : 'execution_failed'
-  // A refused approval is not a failed check or a wrong agent action; say which layer stopped it.
-  const cause =
-    code !== 'permission_denied'
-      ? undefined
-      : /user denied/i.test(detail)
-        ? 'approval-denied'
-        : /no approval handler/i.test(detail)
-          ? 'approval-unavailable'
-          : /task contract|does not permit|only permits|belongs to (?:another|a different)/i.test(
-                detail
-              )
-            ? 'task-authority'
-            : 'tool-policy'
-  return {
-    code,
-    retryable:
-      code === 'precondition_failed' ||
-      (effect === 'read' && !['permission_denied', 'invalid_arguments'].includes(code)),
-    ...(cause ? { cause } : {})
-  }
-}
-
-const PARALLEL_READ_TOOLS = new Set([
-  'web_search',
-  'web_open',
-  'grep',
-  'retrieve',
-  'git_status',
-  'git_diff'
-])
-
-async function executeParallelReadTool(
-  workspacePath: string | null,
-  originalGoal: string,
-  call: ToolCall,
-  signal?: AbortSignal
-): Promise<ToolExecutionResult> {
-  try {
-    switch (call.name) {
-      case 'web_search':
-        return {
-          ok: true,
-          detail: await searchWeb(argString(call.args, 'query'), signal),
-          mutated: false
-        }
-      case 'web_open': {
-        const url = argString(call.args, 'url')
-        return { ok: true, detail: await openWebPage(url, signal), mutated: false, path: url }
-      }
-      case 'grep': {
-        if (!workspacePath) return { ok: false, detail: 'No workspace is open', mutated: false }
-        const query = argString(call.args, 'pattern') || argString(call.args, 'query')
-        const result = await scanText(workspacePath, query, {
-          glob: argString(call.args, 'glob') || undefined
-        })
-        return { ok: result.ok, detail: result.detail, mutated: false }
-      }
-      case 'retrieve': {
-        if (!workspacePath) return { ok: false, detail: 'No workspace is open', mutated: false }
-        const query =
-          argString(call.args, 'query') || argString(call.args, 'pattern') || originalGoal
-        const result = await inspectWorkspace(workspacePath, query, 8)
-        return { ok: result.ok, detail: result.detail, mutated: false }
-      }
-      case 'git_status': {
-        if (!workspacePath) return { ok: false, detail: 'No workspace is open', mutated: false }
-        const status = await gitStatus(workspacePath)
-        if (!status.ok)
-          return { ok: false, detail: status.error || 'git status failed', mutated: false }
-        const lines = [
-          `branch ${status.branch || '?'} ↑${status.ahead} ↓${status.behind}`,
-          ...status.entries.map((entry) => `${entry.status} ${entry.path}`)
-        ]
-        return { ok: true, detail: lines.join('\n') || 'clean', mutated: false }
-      }
-      case 'git_diff': {
-        if (!workspacePath) return { ok: false, detail: 'No workspace is open', mutated: false }
-        const path = argString(call.args, 'path') || undefined
-        const diff = await gitDiff(workspacePath, path)
-        return {
-          ok: diff.ok,
-          detail: diff.ok ? diff.diff : diff.error || 'git diff failed',
-          mutated: false,
-          path
-        }
-      }
-      default:
-        return {
-          ok: false,
-          detail: `Tool is not eligible for parallel reads: ${call.name}`,
-          mutated: false
-        }
-    }
-  } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') throw error
-    return {
-      ok: false,
-      detail: error instanceof Error ? error.message : String(error),
-      mutated: false,
-      path: argString(call.args, 'path') || undefined
-    }
-  }
-}
+export { toolFailureMetadata } from './read-dispatch'
 
 export async function* runAgentWithWorkspaceTools(
   options: Parameters<typeof runAgentInternal>[0]
@@ -1030,14 +895,7 @@ async function* runAgentInternal(options: {
       deferProjectOrientation: task.scope.applicability === 'generic',
       contextPull: contextPullAllowed(workerModel, options.settings)
     })
-  const visibleComposerToolDefinitions = (): OpenAIToolDef[] => {
-    const visible = new Set(
-      toolCapabilities()
-        .filter(isVisibleCapability)
-        .map((capability) => capability.name)
-    )
-    return COMPOSER_OPENAI_TOOLS.filter((definition) => visible.has(definition.function.name))
-  }
+  const visibleComposerToolDefinitions = () => composerManifest(toolCapabilities())
   const visibleMcpToolDefinitions = (): OpenAIToolDef[] =>
     mcpToolCount <= MAX_INLINE_MCP_TOOLS
       ? mcpToolDefinitions
@@ -1057,7 +915,7 @@ async function* runAgentInternal(options: {
       tools: toolCapabilities(),
       mcp: { mode: mcpMode, count: mcpToolCount, inline: mcpToolCount <= MAX_INLINE_MCP_TOOLS },
       visible: openaiTools.map((tool) => tool.function.name),
-      visibleSchemaChars: JSON.stringify(openaiTools).length
+      visibleSchemaChars: schemaChars(openaiTools)
     })
   recordToolManifest('initial')
   {
@@ -1074,7 +932,7 @@ async function* runAgentInternal(options: {
   }
   let promptBudget =
     (await prepareContextBudget(options.settings, workerModel, options.signal)) -
-    Math.ceil(JSON.stringify(openaiTools).length / 3) -
+    Math.ceil(schemaChars(openaiTools) / 3) -
     128
   if (promptBudget < 512)
     throw new Error(
@@ -1319,30 +1177,6 @@ async function* runAgentInternal(options: {
     }
   }
 
-  let checkedArtifacts = 0
-  const changedArtifactProblems = (): string[] => {
-    checkedArtifacts = 0
-    const product = [...new Set(filesTouched)].filter((p) => pathNeedsProjectVerify(p))
-    const problems: string[] = []
-    let bytes = 0
-    if (product.length > 100) return ['Artifact validation exceeds the 100-file bound; verify a smaller task.']
-    for (const rel of product) {
-      try {
-        const abs = resolveInWorkspace(workspacePath, rel)
-        if (!existsSync(abs) || statSync(abs).isDirectory()) continue
-        const size = statSync(abs).size
-        bytes += size
-        if (size > 1_000_000 || bytes > 2_000_000)
-          return [...problems, `${rel}: artifact validation size bound exceeded`]
-        const problem = artifactProblem(rel,readFileSync(abs,'utf8'))
-        if (syntaxCheckable(rel)) checkedArtifacts++
-        if (problem) problems.push(`${rel}: ${problem}`)
-      } catch {
-        problems.push(`${rel}: artifact could not be validated`)
-      }
-    }
-    return problems
-  }
   // #4 grammar-constrained local tool calls: when a retry needs a tool and the
   // worker is the built-in GGUF model, force valid tool-call JSON via a grammar.
   const localConstrainEnabled = options.settings.agent.constrainLocalToolCalls !== false
@@ -1366,7 +1200,7 @@ async function* runAgentInternal(options: {
       via,
       query,
       added,
-      visibleSchemaChars: JSON.stringify(openaiTools).length
+      visibleSchemaChars: schemaChars(openaiTools)
     })
   }
 
@@ -1674,7 +1508,7 @@ async function* runAgentInternal(options: {
       // Retain execution evidence and the original task's authority ceiling.
       promptBudget =
         (await prepareContextBudget(options.settings, workerModel, options.signal)) -
-        Math.ceil(JSON.stringify(openaiTools).length / 3) -
+        Math.ceil(schemaChars(openaiTools) / 3) -
         128
       if (promptBudget < 512)
         throw new Error('Recovery model has insufficient context for the authorized tools')
@@ -2305,24 +2139,12 @@ async function* runAgentInternal(options: {
     })
     if (final.repaired.length)
       appendTaskEvent(task.taskId, 'final-answer-repaired', { repairs: final.repaired })
-    if (final.incomplete) {
-      workflow.block('The final answer was incomplete after a bounded repair.')
-      yield {
-        type: 'progress',
-        step,
-        actionLog: [...actionLog],
-        filesTouched: [...filesTouched],
-        incomplete: true
-      }
-      yield { type: 'status', text: 'Incomplete · answer needs review' }
-    } else {
-      workflow.complete()
-      yield { type: 'status', text: 'Done' }
-    }
-    const referenceNote = designReferenceUnavailable
-      ? `\n\nEris could not verify the reference colors at ${designReference}.`
-      : ''
-    yield { type: 'answer', text: final.text + referenceNote, replace: true }
+    yield* completionEvents(final, workflow, {
+      step,
+      filesTouched,
+      actionLog,
+      unavailableReference: designReferenceUnavailable ? designReference : undefined
+    })
   }
 
   try {
@@ -3100,7 +2922,7 @@ async function* runAgentInternal(options: {
         }
 
         // Reject premature DONE (failed edits, tiny stubs, missing .app build).
-        const artifactProblems = changedArtifactProblems()
+        const {checked:checkedArtifacts, problems:artifactProblems} = await checkChangedArtifacts(workspacePath, filesTouched, options.signal)
         if (checkedArtifacts || artifactProblems.length)
           yield { type: 'syntax-check', check: {
             taskRevision: task.revision, checked: checkedArtifacts, problems: artifactProblems.length

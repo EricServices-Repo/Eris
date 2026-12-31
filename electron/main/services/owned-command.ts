@@ -1,3 +1,4 @@
+import { requireOnline } from './offline'
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
 import { appResourcePath } from './paths'
 
@@ -6,6 +7,7 @@ export function spawnOwnedCommand(
   cwd: string,
   env: NodeJS.ProcessEnv
 ): ChildProcessWithoutNullStreams {
+  requireOnline()
   if (process.platform === 'win32') {
     const helper = appResourcePath('native/eris-owned-command.exe')
     return spawn(helper, [], {

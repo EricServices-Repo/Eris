@@ -273,7 +273,7 @@ export function registerWorkspaceIpc(): void {
       path: string,
       content: string,
       baseline: string,
-      original?: string
+      _original?: string
     ) => {
       const win = appState.mainWindow
       if (
@@ -317,21 +317,6 @@ export function registerWorkspaceIpc(): void {
           dialog.showErrorBox('Could not keep recovery draft', String(error))
           return 2
         }
-      }
-      if (result.response === 3 && conflict) {
-        let i = 0
-        while (i < content.length && content[i] === baseline[i]) i++
-        const sample = (value: string) => value.slice(Math.max(0, i - 120), i + 550)
-        await dialog.showMessageBox(win, {
-          message: 'First difference near line ' + content.slice(0, i).split('\n').length,
-          detail:
-            (typeof original === 'string' ? 'Opened version\n' + sample(original) + '\n\n' : '') +
-            'Editor\n' +
-            sample(content) +
-            '\n\nDisk\n' +
-            sample(baseline),
-          buttons: ['Return to decision']
-        })
       }
       if (!conflict && result.response === 1) await clearDraft(path)
       return result.response

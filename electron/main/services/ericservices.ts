@@ -1,3 +1,4 @@
+import { deltaPayload, deltaParts, type ProfileDelta } from './profile-delta'
 import type { SyncedProject } from './profile-workspaces'
 import { ERIS_CLOUD_TOKEN_REF, parseHostedModels, type ErisHostedModels } from '../../../src/shared/eris-cloud'
 import type { ChatThread } from '../../../src/shared/settings-schema'
@@ -556,14 +557,23 @@ export async function ericServicesPullSettings(
   settings?: SettingsPatch | null
   bundle?: ErisProfileBundle | null
   updatedAt?: string | null
+  deltaRevision?: string
 }> {
-  const result = await erisFetch(apiBase, '/settings.php', { method: 'GET', token })
+  const result = await erisFetch(apiBase, '/settings.php', {
+    method: 'GET',
+    token,
+    headers: { 'X-Eris-Accept-Profile-Delta': '1' }
+  })
   if (!result.ok) return { ok: false, error: result.error }
   const bundle = parseBundleFromData(result.data)
   return {
     ok: true,
     settings: bundle?.settings ?? (result.data.settings as SettingsPatch | null) ?? null,
     bundle,
+    deltaRevision:
+      result.data.profileDeltaVersion === 1 && typeof result.data.profileRevision === 'string'
+        ? result.data.profileRevision
+        : undefined,
     updatedAt: (result.data.updatedAt as string | null) ?? null
   }
 }
@@ -573,7 +583,8 @@ export async function ericServicesPushSettings(
   token: string,
   settings: SettingsPatch,
   clientUpdatedAt?: string | null,
-  bundle?: ErisProfileBundle | null
+  bundle?: ErisProfileBundle | null,
+  patch?: ProfileDelta
 ): Promise<{
   ok: boolean
   error?: string
@@ -590,9 +601,10 @@ export async function ericServicesPushSettings(
       userSkills: []
     }
   }
-  const encoded = JSON.stringify(payload)
+  const delta = patch && bundle?.version === 2 ? deltaPayload(patch) : undefined
+  const encoded = delta?.encoded ?? JSON.stringify(payload)
   const bytes = Buffer.byteLength(encoded)
-  if (bytes > 12000000) {
+  if (!delta && bytes > 12000000) {
     const parts = [
       ...(bundle?.projects ?? []).map((project) => ({
         name: project.name,
@@ -613,11 +625,25 @@ export async function ericServicesPushSettings(
       error: `Profile is ${bytes} bytes. The limit is 12,000,000 bytes. The largest section is ${largest.name} (${largest.bytes} bytes). Reduce the synced history before retrying.`
     }
   }
-  const result = await erisFetch(apiBase, '/settings.php', {
-    method: 'PUT',
-    token,
-    body: encoded
-  })
+  async function upload() {
+    if (!delta || !patch)
+      return erisFetch(apiBase, '/settings.php', { method: 'PUT', token, body: encoded })
+    let last: Awaited<ReturnType<typeof erisFetch>> | undefined
+    for (const part of deltaParts(delta, patch.baseRevision)) {
+      const send = () =>
+        erisFetch(apiBase, '/settings.php', {
+          method: 'PATCH',
+          token,
+          headers: { 'Idempotency-Key': part.idempotencyKey },
+          body: part.encoded
+        })
+      last = await send()
+      if (!last.ok && [0, 502, 503, 504].includes(last.status)) last = await send()
+      if (!last.ok) return last
+    }
+    return last!
+  }
+  const result = await upload()
   if (!result.ok) {
     return {
       ok: false,

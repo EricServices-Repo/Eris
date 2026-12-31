@@ -1,3 +1,4 @@
+import { offline, offlineReason } from './offline'
 import { lstat, readFile } from 'node:fs/promises'
 import { createHash } from 'crypto'
 import { spawn } from 'child_process'
@@ -30,6 +31,7 @@ export function runGit(
   timeoutMs = 20_000,
   input?: string
 ): Promise<{ code: number; stdout: string; stderr: string }> {
+  if (offline()) return Promise.resolve({ code: 1, stdout: '', stderr: offlineReason })
   const diagnostics = activeDiagnosticsScope()
   if (diagnostics) {
     diagnostics.onBlockedEffect('command', `git ${args.join(' ')}`)

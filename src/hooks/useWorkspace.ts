@@ -145,6 +145,7 @@ export function useWorkspace({
             const disk = result.conflict
             let decision
             do {
+              // Recheck the editor revision after the comparison closes.
               decision = await window.ide.editorDecision(
                 disk === null ? 'deleted' : 'changed',
                 path,
@@ -152,6 +153,17 @@ export function useWorkspace({
                 disk ?? '',
                 original
               )
+              if (decision === 3 && disk !== null && documentMatches(path, version)) {
+                const { reviewFiles } = await import('@/features/editor/ReviewDialog')
+                const [selection] = await reviewFiles(
+                  [{ path, base: original, proposed: saved, current: disk }],
+                  [],
+                  true
+                )
+                if (!selection || selection.content === null) return false
+                saved = selection.content
+                decision = 0
+              }
             } while (decision === 3 && documentMatches(path, version))
             if (!documentMatches(path, version)) return false
             if (decision === 1 && disk !== null) {
@@ -297,6 +309,7 @@ export function useWorkspace({
       // Defer provider probes / skills so the editor shell becomes interactive sooner.
       void refreshModels(resolved)
       void refreshSkills()
+      return true
     },
     [
       prepareClose,

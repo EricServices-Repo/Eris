@@ -53,11 +53,19 @@ export function useChatThreads() {
     })
   }, [])
   // A new message belongs after the tail, so a reader parked in old pages returns to it.
-  const tailLength = activeThread?.messages.length
+  const tailId = activeThread?.id
+  const tailLength = (activeThread?.messageOffset ?? 0) + (activeThread?.messages.length ?? 0)
+  const previousTail = useRef({ id: tailId, length: tailLength })
   useEffect(() => {
-    if (historyView(historyWindowRef.current, activeThreadRef.current).gap)
+    const previous = previousTail.current
+    previousTail.current = { id: tailId, length: tailLength }
+    if (
+      previous.id === tailId &&
+      previous.length < tailLength &&
+      historyView(historyWindowRef.current, activeThreadRef.current).gap
+    )
       setHistoryWindow(emptyHistoryWindow())
-  }, [tailLength])
+  }, [tailId, tailLength])
 
   const selection = useRef(0)
   const setThreads: Dispatch<SetStateAction<ChatThread[]>> = useCallback((next) => {
@@ -129,6 +137,33 @@ export function useChatThreads() {
         : latest
     )
   }, [])
+  const jumpToHit = useCallback(
+    async (hit: import('@/shared/workbench').ChatHit) => {
+      const generation = ++selection.current
+      const latest = await window.ide.getChat(hit.thread)
+      if (!latest || generation !== selection.current) return null
+      const tail = boundTail(latest)
+      const start = tail.messageOffset ?? 0
+      const page =
+        hit.ordinal >= start
+          ? tail
+          : await window.ide.getChat(hit.thread, pageAround(hit.ordinal, start))
+      if (
+        !page ||
+        generation !== selection.current ||
+        page.messages[hit.ordinal - (page.messageOffset ?? 0)]?.id !== hit.message
+      )
+        return null
+      setActiveThread(tail)
+      setHistoryWindow(
+        page === tail
+          ? emptyHistoryWindow()
+          : windowAt(hit.thread, page.messageOffset ?? 0, page.messages)
+      )
+      return hit.message
+    },
+    [setActiveThread]
+  )
   const jumpToLatest = useCallback(() => setHistoryWindow(emptyHistoryWindow()), [])
   /** Load only the page holding a recalled source and return its message id to reveal. */
   const openMessage = useCallback(async (ordinal: number) => {
@@ -159,6 +194,7 @@ export function useChatThreads() {
     loadNewer,
     jumpToLatest,
     openMessage,
+    jumpToHit,
     history
   }
 }

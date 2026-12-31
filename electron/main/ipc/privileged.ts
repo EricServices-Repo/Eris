@@ -1,3 +1,4 @@
+import { offline, offlineReason } from '../services/offline'
 import { legacyModelNames } from '../services/legacy-model-files'
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
@@ -142,6 +143,16 @@ function canonical(root: string | null) {
 export function withPrivilegedRegistration(register: () => void): void {
   const original = ipcMain.handle
   ipcMain.handle = (channel, listener) => {
+    if (
+      offline() &&
+      /^(?:github:|updates:(?!getStatus)|app:openExternal|tests:run|devServers:|debug:start|mcp:|ericservices:|cloud:|models:download)/i.test(
+        channel
+      )
+    ) {
+      return original.call(ipcMain, channel, async () => {
+        throw Error(offlineReason)
+      })
+    }
     if (!privilegedChannel(channel)) return original.call(ipcMain, channel, listener)
     original.call(ipcMain, channel, async (event, raw: unknown, ...extra: unknown[]) => {
       let release: (() => void) | undefined

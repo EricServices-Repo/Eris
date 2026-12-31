@@ -1,3 +1,4 @@
+import { requireOnline } from './offline'
 import { DapDebugger } from './dap-debugger'
 import { getUserSettings } from './settings'
 import { isWorkspaceTrusted } from './workspace-trust'
@@ -225,6 +226,7 @@ async function connectInspector(owned: InternalSession): Promise<void> {
       reject(new Error('WebSocket attach failed'))
     }
   })
+  const scripts = new Map<string, string>()
   ws.onmessage = (ev) => {
     if (session !== owned) return
     try {
@@ -235,13 +237,18 @@ async function connectInspector(owned: InternalSession): Promise<void> {
         cb(msg)
         return
       }
+      if (msg.method === 'Debugger.scriptParsed') {
+        const script = msg.params as { scriptId: string; url?: string }
+        if (script.url && scripts.size < 10000) scripts.set(script.scriptId, script.url)
+        return
+      }
       if (msg.method === 'Debugger.paused') {
         const params = msg.params as {
           reason?: string
           callFrames?: Array<{
             functionName?: string
             url?: string
-            location?: { lineNumber?: number }
+            location?: { lineNumber?: number; scriptId?: string }
           }>
         }
         if (session) {
@@ -249,7 +256,7 @@ async function connectInspector(owned: InternalSession): Promise<void> {
           session.state.reason = params.reason
           session.state.callFrames = (params.callFrames || []).slice(0, 12).map((f) => ({
             functionName: f.functionName || '(anonymous)',
-            url: f.url || '',
+            url: f.url || scripts.get(f.location?.scriptId ?? '') || '',
             lineNumber: (f.location?.lineNumber ?? 0) + 1
           }))
           emit()
@@ -285,6 +292,7 @@ async function startDebugImpl(options: {
   config: LaunchConfig
   activeFile?: string | null
 }): Promise<DebugSessionState> {
+  requireOnline()
   const config = options.config
   if (config.type !== 'node' || config.request !== 'launch') {
     const adapter = (getUserSettings().intelligence?.debugAdapters ?? []).find(

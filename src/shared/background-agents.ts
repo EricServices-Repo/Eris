@@ -88,7 +88,13 @@ export interface BackgroundJob {
   waitReason?: 'children' | 'approval' | 'question' | 'local-model' | null
   destinationBranch?: string
   baseSha?: string
-  /** A discard could not finish because agents were still stopping, so the worktree stays. */
+  integratedCheck?: {
+    status: 'passed' | 'failed' | 'not-run' | 'stale'
+    commit: string
+    detail: string
+    checks?: import('./task-contract').ProjectCheckEvidence[]
+  }
+  /** Retain the checkout while cleanup or post-merge verification is pending. */
   worktreeRetained?: boolean
   integration?: { state: 'shared-parent' | 'integrated'; commit?: string; at: string }
   status: BackgroundJobStatus

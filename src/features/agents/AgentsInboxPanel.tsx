@@ -23,6 +23,7 @@ function statusTone(status: BackgroundJob['status'] | string): string {
 
 export function AgentsInboxPanel({ hasReadyModel = true, onOpenModels, onOpenChat }: Props) {
   const [jobs, setJobs] = useState<BackgroundJob[]>([])
+  const [checkpoint, setCheckpoint] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [diffPreview, setDiffPreview] = useState<{
@@ -80,7 +81,11 @@ export function AgentsInboxPanel({ hasReadyModel = true, onOpenModels, onOpenCha
   const active = useMemo(
     () =>
       jobs
-        .filter((j) => j.status !== 'discarded' && (j.status !== 'merged' || j.worktreeRetained))
+        .filter(
+          (j) =>
+            j.status !== 'discarded' &&
+            (j.status !== 'merged' || j.worktreeRetained || j.integratedCheck)
+        )
         .filter((j) => archived.includes(j.id) === (filter === 'archived'))
         .filter(
           (j) =>
@@ -231,6 +236,36 @@ export function AgentsInboxPanel({ hasReadyModel = true, onOpenModels, onOpenCha
                       : `Integrated into ${job.destinationBranch ?? 'destination'}${job.integration.commit ? ' · ' + job.integration.commit.slice(0, 8) : ''}`}
                   </div>
                 )}
+                {job.integratedCheck && (
+                  <details open={job.integratedCheck.status !== 'passed'}>
+                    <summary>
+                      Checks at {job.integratedCheck.commit.slice(0, 8)} ·{' '}
+                      {job.integratedCheck.status}
+                    </summary>
+                    {job.integratedCheck.checks?.map((check, i) => (
+                      <p key={i}>
+                        {check.status} · {check.command}{' '}
+                        {check.testCount !== undefined && ' · ' + check.testCount + ' tests'}
+                      </p>
+                    ))}
+                    <pre>{job.integratedCheck.detail}</pre>
+                    {job.integratedCheck.status !== 'passed' && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() =>
+                          setGoal(
+                            'Review and repair the failed checks for ' +
+                              job.integratedCheck!.commit +
+                              ' in the current workspace. Rerun the affected tests.'
+                          )
+                        }
+                      >
+                        Draft repair task
+                      </button>
+                    )}
+                  </details>
+                )}
                 {job.error && (
                   <div className="agents-inbox-error" role="alert">
                     {job.error}
@@ -246,31 +281,65 @@ export function AgentsInboxPanel({ hasReadyModel = true, onOpenModels, onOpenCha
                   <pre>{formatBackgroundJobDetail(job, '')}</pre>
                 </details>
                 <div className="agents-inbox-actions">
+                  {!cloud && job.status === 'done' && job.worktreePath && (
+                    <button
+                      className="btn"
+                      disabled={busy}
+                      title="Select changes to apply without merging the entire branch"
+                      onClick={() =>
+                        void runAction(job.id, async () => {
+                          const { applyReview } = await import('../editor/ReviewDialog')
+                          const id = await applyReview(await window.ide.previewJobFiles(job.id))
+                          if (id) setCheckpoint(id)
+                        })
+                      }
+                    >
+                      Review individual edits
+                    </button>
+                  )}
                   {!cloud &&
                     job.status === 'done' &&
                     diffPreview?.id === job.id &&
                     diffPreview.review && (
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        disabled={busy}
-                        onClick={() =>
-                          window.confirm(
-                            'Merge reviewed commit ' +
-                              diffPreview.review?.source +
-                              ' into ' +
-                              job.destinationBranch +
-                              ' at ' +
-                              diffPreview.review?.destination +
-                              '?'
-                          ) &&
-                          void runAction(job.id, () =>
-                            window.ide.mergeBackgroundJob(job.id, diffPreview.review)
-                          )
-                        }
-                      >
-                        Merge
-                      </button>
+                      <>
+                        <button
+                          className="btn btn-primary"
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                'Merge the reviewed changes and request verification in the destination workspace?'
+                              )
+                            )
+                              void runAction(job.id, () =>
+                                window.ide.mergeBackgroundJob(job.id, diffPreview.review, true)
+                              )
+                          }}
+                        >
+                          Merge and verify
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          disabled={busy}
+                          onClick={() =>
+                            window.confirm(
+                              'Merge reviewed commit ' +
+                                diffPreview.review?.source +
+                                ' into ' +
+                                job.destinationBranch +
+                                ' at ' +
+                                diffPreview.review?.destination +
+                                '?'
+                            ) &&
+                            void runAction(job.id, () =>
+                              window.ide.mergeBackgroundJob(job.id, diffPreview.review)
+                            )
+                          }
+                        >
+                          Merge only
+                        </button>
+                      </>
                     )}
                   {cloud && job.hasArtifacts && (
                     <button
@@ -414,6 +483,19 @@ export function AgentsInboxPanel({ hasReadyModel = true, onOpenModels, onOpenCha
         </ul>
       )}
 
+      {checkpoint && (
+        <button
+          className="btn"
+          onClick={() =>
+            void runAction('undo', async () => {
+              await window.ide.restoreCheckpoint(checkpoint)
+              setCheckpoint('')
+            })
+          }
+        >
+          Undo applied proposal
+        </button>
+      )}
       {diffPreview && (
         <div className="agents-inbox-diff">
           <div className="agents-inbox-diff-bar">

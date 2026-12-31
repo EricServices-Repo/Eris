@@ -1,3 +1,4 @@
+import { profileDelta, projectTransferSizes } from '../services/profile-delta'
 import { ipcMain, shell } from 'electron'
 import os from 'os'
 import { isDeepStrictEqual } from 'node:util'
@@ -425,11 +426,13 @@ export function registerEricServicesIpc(): void {
       }
       return ledger.filter(bundle)
     }
+    let deltaRevision: string | undefined
     let previous: Awaited<ReturnType<typeof ericServicesPullSettings>>['bundle']
     if (direction === 'pull' || direction === 'bidirectional') {
       const remote = await ericServicesPullSettings(settings.ericServices.apiBase, token)
       if (!remote.ok) return { ok: false, error: remote.error, direction: 'pull' }
       previous = remote.bundle
+      deltaRevision = remote.deltaRevision
       const filtered = await reconcile(previous)
       const remoteAt = remote.updatedAt || ''
       const localAt = settings.ericServices.lastSyncedAt || ''
@@ -528,6 +531,7 @@ export function registerEricServicesIpc(): void {
       const remote = await ericServicesPullSettings(settings.ericServices.apiBase, token)
       if (!remote.ok) return { ok: false, error: remote.error || 'Cannot preserve remote projects' }
       previous = remote.bundle
+      deltaRevision = remote.deltaRevision
       await reconcile(previous)
     }
     const deferred: string[] = []
@@ -545,17 +549,31 @@ export function registerEricServicesIpc(): void {
         settings.ericServices.syncEnabled)
     )
       return { ok: false, error: 'Account or sync settings changed' }
+    const delta =
+      previous?.version === 2 && bundle.version === 2 && deltaRevision
+        ? profileDelta(previous, bundle, deltaRevision)
+        : undefined
     if (
-      previous &&
-      isDeepStrictEqual(JSON.parse(JSON.stringify(previous)), JSON.parse(JSON.stringify(bundle)))
+      delta
+        ? !delta.changes.length
+        : previous &&
+          isDeepStrictEqual(
+            JSON.parse(JSON.stringify(previous)),
+            JSON.parse(JSON.stringify(bundle))
+          )
     )
       return { ok: true, direction, changes: ['Already up to date', ...deferred] }
+    const sizes = delta ? projectTransferSizes(delta) : undefined
+    const transfer = (bundle.projects ?? [])
+      .filter((p) => sizes?.has(p.id))
+      .map((p) => p.name + ' · ' + sizes!.get(p.id) + ' changed record bytes')
     const pushed = await ericServicesPushSettings(
       settings.ericServices.apiBase,
       token,
       local,
       resolved.ericServices.lastSyncedAt || null,
-      bundle
+      bundle,
+      delta
     )
     if (!pushed.ok) {
       // Conflict: remote newer — pull instead when bidirectional
@@ -610,7 +628,7 @@ export function registerEricServicesIpc(): void {
       ok: true,
       direction: 'push',
       updatedAt: pushed.updatedAt,
-      changes: ['Pushed this device’s settings to EricServic.es', ...deferred],
+      changes: ['Pushed this device’s settings to EricServic.es', ...transfer, ...deferred],
       missingKeys: missingKeys(),
       status: buildEricServicesStatus(getResolvedSettings(appState.currentWorkspace), true)
     }

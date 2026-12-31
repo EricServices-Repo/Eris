@@ -4,7 +4,21 @@ import type { ScoreDocuments } from './cpu-search'
 import { resolveInWorkspace } from './workspace-fs'
 import { invalidateWorkspaceIgnoreCache, shouldSkipWorkspacePath } from './workspace-ignore'
 
-export async function readChunks(root: string, path: string) {
+// A bounded in-memory cache. Disk contents are checked again before returning a hit.
+const recent = new Map<string, { version: string; chunks: CodeChunk[] }>()
+let retained = 0
+export function invalidateChunks(root: string, paths?: string[]) {
+  const prefix = root + '\0'
+  const changed = paths && new Set(paths.map((p) => p.replaceAll('\\', '/')))
+  for (const [key, entry] of recent) {
+    if (!key.startsWith(prefix) || (changed?.size && !changed.has(key.slice(prefix.length))))
+      continue
+    retained -= entry.chunks.length
+    recent.delete(key)
+  }
+}
+
+export async function readChunks(root: string, path: string, cache = false) {
   if (
     shouldSkipWorkspacePath(root, path) ||
     !/\.(?:[cm]?[jt]sx?|py|go|rs|css|html|java|kt|php|swift|sh|sql)$/i.test(path)
@@ -14,7 +28,21 @@ export async function readChunks(root: string, path: string) {
     const file = resolveInWorkspace(root, path)
     const stat = await lstat(file)
     if (!stat.isFile() || stat.size > 512 * 1024) return []
-    return codeChunks(await readFile(file, 'utf8'), Number.MAX_SAFE_INTEGER)
+    const key = root + '\0' + path
+    const version = [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':')
+    const entry = recent.get(key)
+    if (cache && entry?.version === version) return entry.chunks
+    const chunks = codeChunks(await readFile(file, 'utf8'), Number.MAX_SAFE_INTEGER)
+    if (cache) {
+      retained += chunks.length - (entry?.chunks.length ?? 0)
+      recent.set(key, { version, chunks })
+      while (recent.size > 5000 || retained > 24000) {
+        const oldest = recent.keys().next().value!
+        retained -= recent.get(oldest)!.chunks.length
+        recent.delete(oldest)
+      }
+    }
+    return chunks
   } catch {
     return []
   }
@@ -55,13 +83,18 @@ export async function semanticCode(
   // through the index, keeping only the strongest candidate per file.
   let visited = 0
   let partial = false
-  scan: for (const path of provider ? paths.slice(0, 48) : paths) {
+  const candidates = provider ? paths.slice(0, 48) : paths.slice()
+  if (!provider) {
+    const cached = new Set(paths.filter((path) => recent.has(root + '\0' + path)))
+    candidates.sort((a, b) => Number(cached.has(b)) - Number(cached.has(a)))
+  }
+  scan: for (const path of candidates) {
     signal?.throwIfAborted()
     if (Date.now() >= deadline) {
       partial = true
       break
     }
-    const source = await readChunks(root, path)
+    const source = await readChunks(root, path, !provider)
     // Interleave the start and end of long files so budget pressure still permits tail matches.
     for (let index = 0; index < (provider ? Math.min(6, source.length) : source.length); index++) {
       const chunk =
@@ -91,8 +124,13 @@ export async function semanticCode(
 }
 
 /** Populate the same content-addressed CPU cache used at query time. */
-export async function warmCodeChunks(root: string, paths: string[], score: ScoreDocuments,
-  signal: AbortSignal, allowed: () => boolean) {
+export async function warmCodeChunks(
+  root: string,
+  paths: string[],
+  score: ScoreDocuments,
+  signal: AbortSignal,
+  allowed: () => boolean
+) {
   invalidateWorkspaceIgnoreCache(root)
   const pending: string[] = []
   const flush = async () => {
@@ -103,7 +141,7 @@ export async function warmCodeChunks(root: string, paths: string[], score: Score
   }
   for (const path of paths) {
     if (signal.aborted || !allowed()) return false
-    for (const chunk of await readChunks(root, path)) {
+    for (const chunk of await readChunks(root, path, true)) {
       pending.push(path.slice(-30) + '\n' + chunk.text)
       if (pending.length === 96) {
         if (!(await flush())) return false

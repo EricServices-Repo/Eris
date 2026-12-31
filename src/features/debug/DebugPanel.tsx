@@ -1,3 +1,4 @@
+import { TestExplorer } from './TestExplorer'
 import type { IdeApi } from '@/shared/api'
 import { NODE_DEBUG_CAPABILITIES } from '@/shared/ide-capabilities'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -87,6 +88,24 @@ export function DebugPanel({ open, workspacePath, activeFile, onClose, onOpenPat
   useEffect(() => {
     setFilters([])
   }, [state?.configId, state?.running])
+
+  useEffect(() => {
+    if (!open || !state?.paused) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.repeat || (e.key !== 'F10' && e.key !== 'F11'))
+        return
+      e.preventDefault()
+      const run =
+        e.key === 'F10'
+          ? window.ide.debugStepOver
+          : e.shiftKey
+            ? window.ide.debugStepOut
+            : window.ide.debugStepInto
+      void run().catch((err) => setError(String(err)))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, state?.paused])
 
   if (!open) return null
 
@@ -187,9 +206,26 @@ export function DebugPanel({ open, workspacePath, activeFile, onClose, onOpenPat
           disabled={!state?.paused}
           onClick={() => void window.ide.debugStepOver().catch((e) => setError(String(e)))}
         >
-          Step
+          Step over (F10)
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={!state?.paused}
+          onClick={() => void window.ide.debugStepInto().catch((e) => setError(String(e)))}
+        >
+          Step into (F11)
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={!state?.paused}
+          onClick={() => void window.ide.debugStepOut().catch((e) => setError(String(e)))}
+        >
+          Step out (Shift+F11)
         </button>
       </div>
+      {workspacePath && <TestExplorer key={workspacePath} open={onOpenPath} />}
       <section aria-label="Debugger adapter capabilities">
         <p className="subtitle">
           Optional DAP adapters must be installed and explicitly configured in user settings. Stdio
@@ -288,7 +324,7 @@ export function DebugPanel({ open, workspacePath, activeFile, onClose, onOpenPat
                 <div key={i} className="git-file" style={{ cursor: 'default' }}>
                   <span className="diff-op">{i}</span>
                   <span>
-                    {f.functionName}:{f.lineNumber}
+                    {f.functionName} · {f.url.split('/').pop() || 'source'}:{f.lineNumber}
                   </span>
                 </div>
               ))}

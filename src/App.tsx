@@ -275,6 +275,7 @@ export default function App() {
     loadNewer,
     jumpToLatest,
     openMessage,
+    jumpToHit,
     history
   } = useChatThreads()
 
@@ -822,10 +823,14 @@ export default function App() {
         open={showSetupWizard}
         settings={settings}
         onStrict={async () => {
-          const updated = await window.ide.setSettings('user', { agent: { commandApproval: 'strict' } })
+          const updated = await window.ide.setSettings('user', {
+            agent: { commandApproval: 'strict' }
+          })
           setSettings(updated)
           if (updated.agent.commandApproval !== 'strict')
-            throw new Error('Workspace settings override this choice. Review the effective policy under General.')
+            throw new Error(
+              'Workspace settings override this choice. Review the effective policy under General.'
+            )
         }}
         hasWorkspace={Boolean(workspacePath)}
         hasReadyModel={models.some((model) => model.ready)}
@@ -1014,6 +1019,15 @@ export default function App() {
                   onLoadNewer={loadNewer}
                   onJumpToLatest={jumpToLatest}
                   onOpenMessage={openMessage}
+                  onSavedHit={async (hit) => {
+                    const project = workspaces.find((p) => p.id === hit.project)
+                    if (
+                      !project ||
+                      (project.id !== activeWorkspace?.id && !(await loadWorkspace(project)))
+                    )
+                      return null
+                    return jumpToHit(hit)
+                  }}
                   history={history}
                   routeLabel={routeLabel}
                   composerReady={composerReady}

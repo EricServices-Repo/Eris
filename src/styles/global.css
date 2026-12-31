@@ -7914,3 +7914,27 @@ button:disabled {
 
 .eris-rename-target { text-decoration: underline dotted; }
 .eris-rename-hint { color: var(--vscode-editorGhostText-foreground, #8594ad); font-style: italic; }
+
+/* Source review and project tools */
+.eris-review {
+  width: min(1060px, 94vw);
+  max-height: 88vh;
+  overflow: auto;
+  padding: 18px;
+  background: var(--bg);
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.eris-review::backdrop { background: rgb(0 0 0 / 56%); }
+.eris-review footer { display: flex; gap: 8px; position: sticky; bottom: 0; background: var(--bg); padding: 12px 0; }
+.review-file { min-width: 0; padding: 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.review-file summary { cursor: pointer; padding-block: 5px; }
+.review-file input:not([type=checkbox]), .review-file textarea, .review-file select { max-width: 100%; margin: 3px; }
+.review-file textarea { width: 98%; font: 12px/1.5 monospace; }
+.review-sides { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(240px,100%),1fr)); gap: 10px; padding-block: 8px; }
+.review-sides > div { min-width: 0; background: rgb(127 127 127 / 8%); padding: 8px; border-radius: 6px; }
+.review-file pre { max-height: 30vh; white-space: pre-wrap; overflow: auto; }
+.saved-chats { max-height: 45vh; overflow: auto; }
+.workbench-row { display: block; text-align: left; padding: 8px; width: 100%; white-space: normal; background: transparent; color: inherit; border: 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+button.workbench-row:hover { background: rgb(127 127 127 / 14%); }

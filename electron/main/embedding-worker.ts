@@ -3,12 +3,16 @@ import { createHash } from 'node:crypto'
 import { createReadStream, lstatSync } from 'node:fs'
 import { normalize, cosine } from './services/hash-embeddings'
 
-type Request = { model: string; query: string; documents: string[]; codeCache?: { file: string; workspace: string } }
+type Request = {
+  model: string
+  query: string
+  documents: string[]
+  codeCache?: { file: string; workspace: string }
+}
 const port = process.parentPort
 
-/** One bounded request per process. Never save conversation text or vectors to disk. */
-async function score({ model, query, documents, codeCache }: Request) {
-  if (!lstatSync(model).isFile() || lstatSync(model).size !== 36806944 || documents.length > 96)
+async function prepare(model: string, query: string) {
+  if (!lstatSync(model).isFile() || lstatSync(model).size !== 36806944)
     throw new Error('Unexpected embedding input')
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(model)) hash.update(chunk)
@@ -26,17 +30,40 @@ async function score({ model, query, documents, codeCache }: Request) {
     return vector
   }
   const target = await embed('Represent this sentence for searching relevant passages: ' + query)
+  return { identity, target, embed }
+}
+
+// A dedicated local search can score multiple batches against one verified model.
+let prepared: ReturnType<typeof prepare> | undefined
+let activeQuery = ''
+let activeModel = ''
+async function score({ model, query, documents, codeCache }: Request) {
+  if (documents.length > 96) throw Error('Unexpected batch size')
+  if (!prepared || activeQuery !== query || activeModel !== model) {
+    prepared = prepare(model, query)
+    activeQuery = query
+    activeModel = model
+  }
+  const { identity, target, embed } = await prepared
   const scores = []
-  const index = codeCache ? new CodeVectorIndex(codeCache.file, identity + ':int8-v1', codeCache.workspace) : null
+  const index = codeCache
+    ? new CodeVectorIndex(codeCache.file, identity + ':int8-v1', codeCache.workspace)
+    : null
   try {
+    if (index) return (await index.embedBatch(documents, embed)).map((v) => cosine(target, v))
     for (const text of documents) {
-      const vector = index ? await index.embed(text, embed) : await embed(text)
+      const vector = await embed(text)
       scores.push(cosine(target, vector))
     }
     return scores
-  } finally { index?.close() }
+  } finally {
+    index?.close()
+  }
 }
 
-port.once('message', ({ data }) => {
-  void score(data).then((scores) => port.postMessage(scores), () => port.postMessage(null))
+port.on('message', ({ data }) => {
+  void score(data).then(
+    (scores) => port.postMessage(scores),
+    () => port.postMessage(null)
+  )
 })
