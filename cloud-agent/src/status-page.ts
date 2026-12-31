@@ -110,7 +110,7 @@ export function buildPublicStatus(store: JobStore): Record<string, unknown> {
       modelName: local.modelName,
       gpu: local.gpu ?? null,
       cached: local.cached,
-      error: local.error || null
+      error: local.error ? 'Local model unavailable.' : null
     },
     metrics,
     usage: {

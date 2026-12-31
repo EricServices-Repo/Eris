@@ -708,7 +708,8 @@ export function useChatSession({
       activeFile,
       streaming,
       skills,
-      chatMode,
+      mode,
+      action,
       setComposerReady,
       setOllamaOk,
       setActiveThread,
@@ -800,7 +801,7 @@ export function useChatSession({
       setChatError(String(error))
       return false
     }
-  }, [activeThreadRef, workspacePath, selectedModel, settings, selectedAgentId, chatMode, tabsRef])
+  }, [activeThreadRef, workspacePath, selectedModel, settings, selectedAgentId, mode, action, tabsRef])
 
   const removeQueuedMessage = useCallback(async (requestId: string) => {
     if (!queueThreadId) return

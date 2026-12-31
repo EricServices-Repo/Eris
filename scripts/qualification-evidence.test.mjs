@@ -1,6 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { qualifyResults } from './qualification-evidence.mjs'
+import { hasChangelogVersion } from './release-source.cjs'
+
+test('a release requires the exact version in a level-two changelog heading', () => {
+  const changelog = '# Changelog\r\n## 1.2.30 — today\r\n### 1.2.3\r\n## 1.2.3-rc.1\r\n'
+  assert.equal(hasChangelogVersion(changelog, '1.2.30'), true)
+  assert.equal(hasChangelogVersion(changelog, '1.2.3-rc.1'), true)
+  assert.equal(hasChangelogVersion(changelog, '1.2.3'), false)
+  assert.equal(hasChangelogVersion(changelog, '1.2.*'), false)
+})
+
 const report = status => ({ success: true, testResults: [{ name: '/repo/tests/a.test.ts', assertionResults: [{ status }] }] })
 test('qualification requires every selected file and a nonempty passing assertion set', () => {
   assert.equal(qualifyResults('/repo', ['tests/a.test.ts'], report('passed'), 0).pass, true)
@@ -83,6 +93,8 @@ test('offline alert inventory matches only affected versions of a specific lockf
   const lock = dependencies.inventory(process.cwd())
   const target = lock.packages.find((p) => p.scope === 'desktop-runtime')
   assert.ok(target && lock.packages.some((p) => p.scope === 'retired-worker'))
+  assert.ok(lock.packages.some((p) => p.scope === 'website' && p.name === 'html-minifier'))
+  assert.ok(!lock.packages.some((p) => p.name === 'html-minifier-terser'))
   const alert = {
     number: 1,
     state: 'open',

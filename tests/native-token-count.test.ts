@@ -151,7 +151,7 @@ describe('compileMeasuredContext', () => {
 
   it('drops one oversized unbroken line rather than cutting inside it, as the estimate does', async () => {
     const line = '{"a":[1,2,3]},'.repeat(4_000)
-    const { message, blocks } = await compileMeasuredContext(input(line), 'local:test', tokenizer())
+    const { message } = await compileMeasuredContext(input(line), 'local:test', tokenizer())
     expect(String(message.content)).not.toContain('{"a":[1,2,3]}')
     expect(String(compileTaskContext(input(line)).message.content)).not.toContain('{"a":[1,2,3]}')
   })

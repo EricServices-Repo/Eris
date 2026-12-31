@@ -1,4 +1,4 @@
-import { createHash } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import {
   createReadStream,
   createWriteStream,
@@ -384,7 +384,7 @@ export async function localChatCompletion(
     .join('\n\n')
   const lastUser = [...messages].reverse().find((m) => m.role === 'user')
   const prior = messages.filter((m) => m !== lastUser)
-  const key = `__oneshot_${Date.now()}_${Math.random().toString(36).slice(2)}`
+  const key = `__oneshot_${randomUUID()}`
   try {
     if (prior.length) await seedLocalChatSession(key, prior)
     return await localChatTurn({

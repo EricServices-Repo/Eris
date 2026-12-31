@@ -4,6 +4,13 @@ const crypto = require('node:crypto')
 const { execFileSync } = require('node:child_process')
 const hash = (data) => crypto.createHash('sha256').update(data).digest('hex')
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
+
+function hasChangelogVersion(changelog, version) {
+  for (const heading of changelog.matchAll(/^## (\S+)/gm)) {
+    if (heading[1] === version) return true
+  }
+  return false
+}
 function resolveSource(tagInput, readGit = git) {
   const tag = tagInput.startsWith('v') ? tagInput : `v${tagInput}`
   if (!/^v\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(tag)) throw new Error('Invalid release tag')
@@ -176,7 +183,7 @@ async function manifest(dir) {
     ) + '\n'
   )
 }
-module.exports = { resolveSource, manifest, releaseFiles, releaseAssetContract, verifyReleaseAssets, releaseSigning }
+module.exports = { resolveSource, manifest, releaseFiles, releaseAssetContract, verifyReleaseAssets, releaseSigning, hasChangelogVersion }
 if (require.main === module) {
   if (process.argv[2] === 'manifest')
     manifest(process.argv[3]).catch((error) => {

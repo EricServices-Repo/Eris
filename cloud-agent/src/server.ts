@@ -14,7 +14,7 @@ import {
   loadMetricsSnapshot,
   newRequestId,
   persistMetricsSnapshot,
-  readRecentAudit
+  readPublicAudit
 } from './observe.js'
 import { startStatusServer } from './status-server.js'
 import { buildPublicStatus, statusPageHtml } from './status-page.js'
@@ -106,7 +106,7 @@ function healthBody(): Record<string, unknown> {
       status: local.status,
       modelId: local.modelId,
       modelName: local.modelName,
-      error: local.error,
+      error: local.error ? 'Local model unavailable.' : null,
       gpu: local.gpu
     },
     gpuMode: config.gpu,
@@ -196,11 +196,8 @@ async function handler(req: IncomingMessage, res: ServerResponse): Promise<void>
       const body = (raw ? JSON.parse(raw) : {}) as { enrollToken?: string }
       const result = await enrollWithPlatform(body.enrollToken)
       send(res, result.ok ? 200 : 502, result, { 'X-Request-Id': requestId })
-    } catch (err) {
-      send(res, 400, {
-        ok: false,
-        error: err instanceof Error ? err.message : String(err)
-      })
+    } catch {
+      send(res, 400, { ok: false, error: 'Invalid fleet enrollment request.', requestId })
     }
     return
   }
@@ -223,11 +220,8 @@ async function handler(req: IncomingMessage, res: ServerResponse): Promise<void>
       }
       const result = acceptPushedConfig(body)
       send(res, result.ok ? 200 : 409, result, { 'X-Request-Id': requestId })
-    } catch (err) {
-      send(res, 400, {
-        ok: false,
-        error: err instanceof Error ? err.message : String(err)
-      })
+    } catch {
+      send(res, 400, { ok: false, error: 'Invalid fleet configuration.', requestId })
     }
     return
   }
@@ -238,7 +232,7 @@ async function handler(req: IncomingMessage, res: ServerResponse): Promise<void>
     send(res, 200, {
       ok: true,
       metrics: getMetrics(),
-      recentAudit: readRecentAudit(30)
+      recentAudit: readPublicAudit(30)
     })
     return
   }
@@ -418,11 +412,8 @@ async function handler(req: IncomingMessage, res: ServerResponse): Promise<void>
         auth
       )
       send(res, 201, { ok: true, job })
-    } catch (err) {
-      send(res, 400, {
-        ok: false,
-        error: err instanceof Error ? err.message : String(err)
-      })
+    } catch {
+      send(res, 400, { ok: false, error: 'Could not resume the job.', requestId })
     }
     return
   }
@@ -435,12 +426,8 @@ async function handler(req: IncomingMessage, res: ServerResponse): Promise<void>
       const body = (raw ? JSON.parse(raw) : {}) as CloudJobCreateRequest
       const job = await workers.enqueue(body, auth)
       send(res, 201, { ok: true, job, requestId })
-    } catch (err) {
-      send(res, 400, {
-        ok: false,
-        error: err instanceof Error ? err.message : String(err),
-        requestId
-      })
+    } catch {
+      send(res, 400, { ok: false, error: 'Could not accept the job request.', requestId })
     }
     return
   }
@@ -461,10 +448,8 @@ const server = createServer((req, res) => {
     audit('handler_error', {
       error: err instanceof Error ? err.message : String(err)
     })
-    send(res, 500, {
-      ok: false,
-      error: err instanceof Error ? err.message : String(err)
-    })
+    if (res.headersSent) return res.end()
+    send(res, 500, { ok: false, error: 'Internal server error.' })
   })
 })
 

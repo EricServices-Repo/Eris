@@ -1,5 +1,5 @@
 import { spawn } from 'child_process'
-import { existsSync, realpathSync, mkdirSync, writeFileSync, readFileSync, rmdirSync } from 'fs'
+import { closeSync, existsSync, openSync, realpathSync, mkdirSync, writeFileSync, readFileSync, rmdirSync } from 'fs'
 import { randomUUID } from 'crypto'
 import { join } from 'path'
 
@@ -105,6 +105,33 @@ function createJobCgroup(): string {
   }
 }
 
+function launchInGroup(plan: SandboxPlan, group: string) {
+  // The trusted shell joins the cgroup before exec. Pass an open file instead
+  // of a host path, and close the descriptor before starting the sandbox.
+  const membership = openSync(join(group, 'cgroup.procs'), 'w')
+  try {
+    return spawn(
+      '/bin/bash',
+      [
+        '--noprofile',
+        '--norc',
+        '-c',
+        'printf "%s" "$$" >&3 || exit 125; exec 3>&- || exit 125; exec "$@"',
+        'eris-job',
+        plan.executable,
+        ...plan.args
+      ],
+      {
+        env: plan.env,
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe', membership]
+      }
+    )
+  } finally {
+    closeSync(membership)
+  }
+}
+
 export async function runIsolatedCommand(
   workspace: string,
   command: string,
@@ -121,25 +148,18 @@ export async function runIsolatedCommand(
     return { ok: false, detail: String(error) }
   }
   return new Promise((resolve) => {
-    // The trusted shell joins the cgroup before exec; untrusted code cannot race admission.
-    const child = spawn(
-      '/bin/bash',
-      [
-        '--noprofile',
-        '--norc',
-        '-c',
-        'printf "%s" "$$" > "$1/cgroup.procs" || exit 125; shift; exec "$@"',
-        'eris-job',
-        group,
-        plan.executable,
-        ...plan.args
-      ],
-      {
-        env: plan.env,
-        detached: true,
-        stdio: ['ignore', 'pipe', 'pipe']
+    let child: ReturnType<typeof launchInGroup>
+    try {
+      child = launchInGroup(plan, group)
+    } catch {
+      try {
+        rmdirSync(group)
+      } catch {
+        /* empty group retained for operator cleanup */
       }
-    )
+      resolve({ ok: false, detail: 'Could not start the command in its delegated cgroup.' })
+      return
+    }
     let output = ''
     let reason: string | null = null
     let settled = false
@@ -164,8 +184,8 @@ export async function runIsolatedCommand(
       if (output.length + data.length > 2_000_000) kill('Command exceeded its output limit.')
       output = (output + data.toString('utf8')).slice(0, 2_000_000)
     }
-    child.stdout.on('data', collect)
-    child.stderr.on('data', collect)
+    child.stdout!.on('data', collect)
+    child.stderr!.on('data', collect)
     const finish = (ok: boolean, error?: string) => {
       if (settled) return
       settled = true

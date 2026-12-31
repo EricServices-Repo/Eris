@@ -13,6 +13,7 @@
     "outDir": "./out",
     "types": ["node"]
   },
+  "exclude": ["tests/markdown-message.test.ts"],
   "include": [
     "electron.vite.config.ts",
     "electron/**/*",
@@ -37,6 +38,7 @@
     "vitest.config.ts",
     "electron.dev.config.ts",
     "cloud-agent/src/workspace-paths.ts",
+    "cloud-agent/src/bearer.ts",
     "cloud-agent/src/job-sandbox.ts",
     "cloud-agent/src/task-policy.ts",
     "checks/quality/scenarios.json"

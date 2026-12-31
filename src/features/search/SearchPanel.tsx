@@ -29,18 +29,18 @@ export function SearchPanel({ open, workspacePath, onClose, onOpenPath }: Props)
     active.current = undefined
   }, [])
   const revision = useRef(0)
-  useEffect(() => {
+  const invalidate = useCallback(() => {
     revision.current++
+    stop()
+  }, [stop])
+  useEffect(() => {
     setPaths([])
     setGrepHits([])
     setSymbols([])
     setBusy(false)
     setError(null)
-    return () => {
-      revision.current++
-      stop()
-    }
-  }, [query, mode, workspacePath, glob, open, stop])
+    return invalidate
+  }, [query, mode, workspacePath, glob, open, invalidate])
   const run = useCallback(async () => {
     if (!workspacePath || !query.trim()) return
     stop()
