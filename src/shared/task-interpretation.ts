@@ -52,10 +52,8 @@ export function explicitRunCommand(text: string): string | null {
   const command = rest
     .split(/\s+(?:and\s+(?:then\s+)?(?:tell|show|report|give|let|explain|summari[sz]e)|then\s+(?:tell|show|report)|in\s+the\s+(?:project|workspace|repo|current)\b|for\s+me\b)/i)[0]!
     .replace(/[.?!]+$/, '')
-    // Only a quote that wrapped the whole command is removed; `-name "*.js"` keeps its own.
-    .replace(opened ? /[`"'”]+$/ : /$^/, '')
-    .trim()
-  return command || null
+  // Only remove a wrapping quote. An unwrapped command like find -name "*.js" keeps its own.
+  return (opened ? command.replace(/[`"'”]+$/, '') : command).trim() || null
 }
 
 /** One quoted or fenced span: data the instruction may refer to, never an instruction itself. */

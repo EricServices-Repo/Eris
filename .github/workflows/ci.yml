@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -45,7 +48,7 @@ jobs:
           ERIS_SMOKE_REPORT: out/qualification/packaged-chat-windows.json
 
       - name: Upload Eris-Dev Windows installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Eris-Dev-windows-x64
           path: dist-dev/Eris-Dev-*-win-x64-setup.exe
@@ -54,7 +57,7 @@ jobs:
 
       - name: Upload Windows qualification evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qualification-windows-${{ github.sha }}
           path: out/qualification/**/*.json
@@ -117,7 +120,7 @@ jobs:
 
       - name: Upload performance observations
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: performance-observations
           path: |
@@ -144,18 +147,18 @@ jobs:
         env:
           ERIS_SMOKE_REPORT: out/qualification/packaged-chat-macos.json
 
-      - name: Inventory desktop, tooling, and retired worker lockfiles
+      - name: Inventory desktop, tooling, website and retired worker lockfiles
         run: node scripts/dependency-inventory.cjs > dependency-inventory.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dependency-inventory-${{ github.sha }}-${{ runner.os }}
           path: dependency-inventory.json
-      - name: Audit desktop, tooling, and retired cloud worker dependencies
+      - name: Audit desktop, tooling, website and retired cloud worker dependencies
         run: npm run audit:security
 
       - name: Upload qualification evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qualification-macos-${{ github.sha }}
           path: out/qualification/**/*.json

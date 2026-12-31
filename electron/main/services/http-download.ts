@@ -204,11 +204,9 @@ export function createThrottledProgress(
   intervalMs = DOWNLOAD_PROGRESS_THROTTLE_MS
 ) {
   let last = 0
-  let pending = false
   let timer: ReturnType<typeof setTimeout> | null = null
   const run = () => {
     last = Date.now()
-    pending = false
     if (timer) {
       clearTimeout(timer)
       timer = null
@@ -222,7 +220,6 @@ export function createThrottledProgress(
         run()
         return
       }
-      pending = true
       if (!timer) {
         timer = setTimeout(run, intervalMs - (now - last))
       }

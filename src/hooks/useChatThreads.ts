@@ -78,7 +78,7 @@ export function useChatThreads() {
     }
     const thread = await window.ide.getChat(id)
     if (selection.current === generation) setActiveThread(thread)
-  }, [])
+  }, [setActiveThread])
   const refreshChats = useCallback(
     async (preferredId?: string | null) => {
       const generation = ++selection.current
@@ -93,7 +93,7 @@ export function useChatThreads() {
       const thread = id ? await window.ide.getChat(id) : null
       if (generation === selection.current) setActiveThread(thread)
     },
-    [setThreads]
+    [setThreads, setActiveThread]
   )
   const loadEarlier = useCallback(async () => {
     const current = activeThreadRef.current

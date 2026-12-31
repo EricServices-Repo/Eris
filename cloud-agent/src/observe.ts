@@ -81,7 +81,7 @@ export function getMetrics(): Metrics & {
 /** Recent audit lines stripped for the public status page. */
 export function readPublicAudit(limit = 30): Array<Record<string, unknown>> {
   return readRecentAudit(limit).map((row) => {
-    if (!row || typeof row !== 'object') return { raw: String(row) }
+    if (!row || typeof row !== 'object') return {}
     const o = { ...(row as Record<string, unknown>) }
     delete o.token
     delete o.authorization
@@ -91,7 +91,8 @@ export function readPublicAudit(limit = 30): Array<Record<string, unknown>> {
       o.owner =
         s === 'anonymous' ? s : s.length <= 4 ? s[0] + '…' : s.slice(0, 2) + '…' + s.slice(-2)
     }
-    if (typeof o.error === 'string') o.error = o.error.slice(0, 160)
+    delete o.error
+    delete o.raw
     if (typeof o.goal === 'string') delete o.goal
     return o
   })

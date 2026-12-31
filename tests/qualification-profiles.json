@@ -125,6 +125,7 @@
         "tests/hypothetical-review-scope.test.ts",
         "tests/task-timeline.test.ts",
         "tests/thinking-summary.test.ts",
+        "tests/markdown-message.test.ts",
         "tests/reasoning-split.test.ts",
         "tests/reasoning-transports.test.ts",
         "tests/agent-reasoning.test.ts",

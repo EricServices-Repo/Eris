@@ -11,13 +11,24 @@ function renderInline(text: string, onOpenPath?: (path: string) => void): ReactN
   const nodes: ReactNode[] = []
   // inline code, bold, italic, paths like `src/foo.ts` or bare path-ish tokens
   const re =
-    /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*]+\*)|(\[[^\]]+\]\([^)]+\))|((?:[\w./@-]+\/)+[\w./@-]+\.\w+)/g
+    /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*]+\*)|(\[[^\]]+\]\([^)]+\))|([\w./@-]+)/g
   let last = 0
   let m: RegExpExecArray | null
   let key = 0
   while ((m = re.exec(text))) {
+    let tok = m[0]
+    if (m[5]) {
+      // Scan each path-like run once. Leave ordinary words and trailing punctuation as text.
+      const slash = tok.indexOf('/', 1)
+      if (slash < 0) continue
+      let end = 0
+      for (const extension of tok.matchAll(/\.\w+/g)) {
+        if (extension.index > slash + 1) end = extension.index + extension[0].length
+      }
+      if (!end) continue
+      tok = tok.slice(0, end)
+    }
     if (m.index > last) nodes.push(text.slice(last, m.index))
-    const tok = m[0]
     if (tok.startsWith('`')) {
       nodes.push(
         <code key={key++} className="md-code">

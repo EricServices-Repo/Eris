@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { IncomingMessage } from 'http'
 import { config } from './config.js'
+import { bearerToken } from './bearer.js'
 import { getLocalModelStatus } from './local-model.js'
 import { getMetrics, audit } from './observe.js'
 import {
@@ -99,11 +100,7 @@ export function verifyAgentSecret(req: IncomingMessage): boolean {
   if (!id?.agentSecret) return false
   const header =
     (req.headers['x-eris-agent-secret'] || '').toString().trim() ||
-    (() => {
-      const auth = (req.headers.authorization || '').trim()
-      const m = /^Bearer\s+(.+)$/i.exec(auth)
-      return m?.[1]?.trim() || ''
-    })()
+    bearerToken(req.headers.authorization)
   if (!header) return false
   const agentIdHeader = (req.headers['x-eris-agent-id'] || '').toString().trim()
   if (agentIdHeader && agentIdHeader !== id.agentId) return false
@@ -215,7 +212,7 @@ export async function enrollWithPlatform(enrollToken?: string): Promise<{
       const error =
         typeof data.error === 'string' ? data.error : `Enroll failed (${res.status})`
       audit('fleet_enroll_failed', { error: error.slice(0, 200) })
-      return { ok: false, error }
+      return { ok: false, error: 'Fleet enrollment was rejected.' }
     }
     const agentId = String(data.agentId || '').trim()
     const agentSecret = String(data.agentSecret || '').trim()
@@ -242,7 +239,7 @@ export async function enrollWithPlatform(enrollToken?: string): Promise<{
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err)
     audit('fleet_enroll_error', { error: error.slice(0, 200) })
-    return { ok: false, error }
+    return { ok: false, error: 'Fleet enrollment failed.' }
   }
 }
 

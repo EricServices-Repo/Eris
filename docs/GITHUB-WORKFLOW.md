@@ -27,3 +27,15 @@ The [branch-policy workflow](../.github/workflows/branch-policy.yml) validates P
 CI runs on PRs and pushes to main. Required checks and release evidence are declared in [CI](../.github/workflows/ci.yml), [release workflow](../.github/workflows/release.yml), [qualification profiles](../tests/qualification-profiles.json) and [release-source validation](../scripts/release-source.cjs).
 
 See [UPDATES.md](UPDATES.md) and [SIGNING.md](SIGNING.md) for updater assets and signing boundaries.
+
+## Read security alerts directly
+
+Open the [repository security dashboard](https://github.com/EricServices-Repo/Eris/security) or use an authenticated GitHub CLI account with access to each alert type. These read-only commands fetch every page and print only alert numbers, severity or rule, and links. The secret scanning command omits secret values.
+
+```sh
+gh api --paginate 'repos/EricServices-Repo/Eris/dependabot/alerts?state=open&per_page=100' --jq '.[] | [.number,.security_advisory.severity,.dependency.package.name,.html_url] | @tsv'
+gh api --paginate 'repos/EricServices-Repo/Eris/code-scanning/alerts?state=open&per_page=100' --jq '.[] | [.number,.rule.id,.html_url] | @tsv'
+gh api --paginate 'repos/EricServices-Repo/Eris/secret-scanning/alerts?state=open&per_page=100' --jq '.[] | [.number,.secret_type,.html_url] | @tsv'
+```
+
+An empty successful response means there are no open alerts for that endpoint. A disabled scanner or an access error leaves its status unknown. After a fix merges, check the latest scan on `main` before reporting closure. Keep raw alert responses out of commits, public issues and CI logs.

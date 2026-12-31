@@ -1,5 +1,6 @@
 import { config } from './config.js'
 import { audit } from './observe.js'
+import { bearerToken } from './bearer.js'
 
 export type AuthContext = {
   owner: string
@@ -44,9 +45,7 @@ export async function authenticateRequest(
   authorization: string | undefined,
   opts?: { requireAuth?: boolean }
 ): Promise<{ ok: true; auth: AuthContext } | { ok: false; status: number; error: string }> {
-  const header = (authorization || '').trim()
-  const m = /^Bearer\s+(\S+)/i.exec(header)
-  const token = m?.[1]?.trim() || ''
+  const token = bearerToken(authorization)
 
   if (!token) {
     if (config.allowAnonymous && !opts?.requireAuth) {
@@ -80,7 +79,7 @@ export async function authenticateRequest(
         typeof data.error === 'string' ? data.error : `EricServic.es auth failed (${res.status})`
       audit('auth_failed', { status: res.status, error: error.slice(0, 200) })
       authCache.delete(token)
-      return { ok: false, status: 401, error }
+      return { ok: false, status: 401, error: 'Authentication failed.' }
     }
     const owner =
       String(data.username || data.owner || data.email || '').trim() ||
@@ -97,7 +96,7 @@ export async function authenticateRequest(
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err)
     audit('auth_error', { error: error.slice(0, 200) })
-    return { ok: false, status: 502, error: `Could not reach EricServic.es: ${error}` }
+    return { ok: false, status: 502, error: 'Could not reach EricServic.es.' }
   }
 }
 

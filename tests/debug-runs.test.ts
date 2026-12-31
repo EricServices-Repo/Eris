@@ -466,7 +466,9 @@ describe('scenario and artifact boundaries', () => {
     const withReplies = buildDebugRunExport(detail, true)
     expect(withReplies.responses?.some((item) => item.kind === 'model')).toBe(true)
 
+    detail.cases[0]!.changedPaths = ['dir\\file|name\r\nmore']
     const markdown = renderDebugRunMarkdown(detail)
+    expect(markdown).toContain('| dir\\\\file\\|name more |')
     expect(markdown.split('\n')[0]).toBe('# Eris diagnostics run — SIMULATED MODEL RESPONSES')
     expect(markdown).toContain('What this run can and cannot establish')
   })

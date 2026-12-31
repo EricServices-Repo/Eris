@@ -70,7 +70,7 @@ export function previewDebugRunExport(
 }
 
 function cell(text: string): string {
-  return text.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+  return text.replace(/[\\|]/g, '\\$&').replace(/\r\n?|\n/g, ' ')
 }
 
 /** Human-readable report; the mode label is always first so results are never misread. */

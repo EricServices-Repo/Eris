@@ -14,7 +14,7 @@
  * Requires: gh CLI authenticated with repo scope; clean git working tree for bump/tag.
  */
 
-import { execSync, spawnSync } from 'node:child_process'
+import { execFileSync, execSync, spawnSync } from 'node:child_process'
 import {
   existsSync,
   readFileSync,
@@ -24,6 +24,7 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { hasChangelogVersion } from './release-source.cjs'
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const pkgPath = join(root, 'package.json')
@@ -167,10 +168,13 @@ function collectArtifacts(version) {
 }
 
 function notesFromGit(prevTag, version) {
-  let range = prevTag ? `${prevTag}..HEAD` : 'HEAD'
+  const range = prevTag ? `refs/tags/${prevTag}..HEAD` : 'HEAD'
   let log = ''
   try {
-    log = runCapture(`git log ${range} --pretty=format:"- %s (%h)"`)
+    log = execFileSync('git', ['log', '--pretty=format:- %s (%h)', range, '--'], {
+      cwd: root,
+      encoding: 'utf8'
+    }).trim()
   } catch {
     log = '- Initial release'
   }
@@ -192,19 +196,6 @@ function notesFromGit(prevTag, version) {
   ].join('\n')
 }
 
-function prependChangelog(version, body) {
-  const date = new Date().toISOString().slice(0, 10)
-  const entry = `## ${version} — ${date}\n\n${body.replace(/^## Eris v[\d.]+\n\n/, '')}\n`
-  const prev = existsSync(changelogPath) ? readFileSync(changelogPath, 'utf8') : '# Changelog\n\n'
-  if (new RegExp(`^## ${version.replace(/\./g, '\\.')}(?:\\s|$)`, 'm').test(prev)) {
-    return
-  }
-  const next = prev.startsWith('# Changelog')
-    ? prev.replace('# Changelog\n\n', `# Changelog\n\n${entry}`)
-    : `# Changelog\n\n${entry}${prev}`
-  writeFileSync(changelogPath, next, 'utf8')
-}
-
 function localDistScript() {
   const plat = process.platform
   if (plat === 'darwin') return 'dist:release:mac'
@@ -214,18 +205,17 @@ function localDistScript() {
 
 function main() {
   const args = parseArgs(process.argv.slice(2))
-  ensureGh()
 
   const pkg = readPkg()
   const prevVersion = pkg.version
   let nextVersion = prevVersion
   if (args.version) {
-    if (!/^\d+\.\d+\.\d+/.test(args.version)) die(`Invalid --version ${args.version}`)
     nextVersion = args.version.replace(/^v/, '')
   } else if (!args.noBump) {
     nextVersion = bumpSemver(prevVersion, args.bump)
   }
 
+  if (!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(nextVersion)) die(`Invalid version ${nextVersion}`)
   const tag = `v${nextVersion}`
   let prevTag = ''
   try {
@@ -250,6 +240,7 @@ function main() {
     return
   }
 
+  ensureGh()
   ensureReleaseSource(nextVersion, args.noBump)
 
   if (!args.noBump || args.version) {
@@ -269,10 +260,9 @@ function main() {
 
   const notes = notesFromGit(prevTag && prevTag !== tag ? prevTag : '', nextVersion)
   const changelog = existsSync(changelogPath) ? readFileSync(changelogPath, 'utf8') : ''
-  if (!new RegExp(`^## ${nextVersion.replace(/\./g, '\\.')}(?:\\s|$)`, 'm').test(changelog)) {
+  if (!hasChangelogVersion(changelog, nextVersion)) {
     die(`CHANGELOG.md must already contain v${nextVersion}; prepare it on a release branch and integrate it by PR before tagging.`)
   }
-  prependChangelog(nextVersion, notes)
 
   if (args.localBuild) {
     run(`npm run ${localDistScript()}`)
@@ -291,8 +281,8 @@ function main() {
   if (existingTag.status === 0) {
     die(`Tag ${tag} already exists. Bump version or delete the tag first.`)
   }
-  run(`git tag -a ${tag} -m "Eris ${tag}"`)
-  run(`git push origin ${tag}`)
+  execFileSync('git', ['tag', '-a', tag, '-m', `Eris ${tag}`], { cwd: root, stdio: 'inherit' })
+  execFileSync('git', ['push', 'origin', tag], { cwd: root, stdio: 'inherit' })
 
   // Create/update the GitHub Release shell; CI attaches mac + win assets.
   const view = spawnSync('gh', ['release', 'view', tag], {
@@ -332,7 +322,10 @@ function main() {
 
   console.log(`\nTagged ${tag}. CI Release workflow builds macOS + Windows into dist/ and uploads them.`)
   try {
-    const url = runCapture(`gh release view ${tag} --json url -q .url`)
+    const url = execFileSync('gh', ['release', 'view', tag, '--json', 'url', '-q', '.url'], {
+      cwd: root,
+      encoding: 'utf8'
+    }).trim()
     console.log(url)
     console.log(`Workflow: https://github.com/EricServices-Repo/Eris/actions`)
   } catch {

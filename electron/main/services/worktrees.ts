@@ -144,7 +144,7 @@ export async function diffWorktree(
     return { ok: false, diff: '', error: res.stderr.trim() || 'diff failed' }
   }
   if (res.code) return { ok: false, diff: '', error: 'Incomplete branch diff' }
-  let diff = res.stdout
+  const diff = res.stdout
   if (tree) {
     const status = await runGit(tree, ['status', '--short', '--untracked-files=all'])
     const pending = await runGit(tree, ['diff', 'HEAD', '--'])
