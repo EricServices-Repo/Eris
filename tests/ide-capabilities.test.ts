@@ -240,11 +240,13 @@ describe('debug adapter fixtures', () => {
       'function call(){\n  const a = 2\n  return a\n}\nconst answer=call()\nsetInterval(()=>answer,1000)\n'
     )
     setWorkspaceTrusted(workspace, true)
+    // The Node inspector resolves symlinks, including the macOS /var temp directory.
+    const scriptUrl = pathToFileURL(realpathSync(path)).href
     const at = (lineNumber: number) =>
       vi.waitFor(
         () =>
           expect(getDebugState().callFrames?.[0]).toMatchObject({
-            url: pathToFileURL(path).href,
+            url: scriptUrl,
             lineNumber
           }),
         { timeout: 4000 }
