@@ -32,6 +32,8 @@ function resolveSource(tagInput, readGit = git) {
     build_ref: source,
     source_sha: source,
     tag_sha: source,
+    win_signing: releaseSigning('win', tag),
+    mac_signing: releaseSigning('mac', tag),
     lock_sha: hash(lockText)
   }
 }
@@ -107,10 +109,10 @@ function releaseFiles(dir, platform, version) {
   return files.filter(name => name !== `release-provenance-${platform}.json`)
 }
 
-// An explicit distribution choice for one version. Missing or invalid credentials
+// Explicit distribution choices for individual tags. Missing or invalid credentials
 // must never silently select an unsigned build for other releases.
 function releaseSigning(platform, tag) {
-  if (tag === 'v0.7.18') {
+  if (tag === 'v0.7.18' || tag === 'v0.7.19') {
     if (platform === 'win') return 'unsigned'
     if (platform === 'mac') return 'ad-hoc'
   }

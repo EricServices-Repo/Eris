@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.19 — 2026-12-31
+
+- Review individual agent edits before applying them, resolve conflicts side by side and verify the merged result in your workspace.
+- Find saved conversations across projects and preview workspace-wide replacements with one undo checkpoint.
+- Run individual Vitest cases, step into and out of functions, and inspect GitHub checks and alerts inside Eris.
+- Work offline with installed models, stream search results and reuse cached code embeddings.
+- Update dependencies and address GitHub security findings.
+- Windows x64 installers are unsigned. Windows may show an unknown publisher warning.
+- Apple Silicon apps use local ad hoc signing without Apple notarization. macOS may block opening them.
+
 ## 0.7.18 — 2026-12-30
 
 - Fix undo checkpoints for language edits in macOS workspaces opened through a folder alias.
